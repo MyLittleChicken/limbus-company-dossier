@@ -256,9 +256,10 @@ function scoreGifts(world: World, deck: Deck, held: string[], gifts: RankedGift[
 const byScore = (a: Scored, b: Scored) =>
 	b.score - a.score || b.g.value - a.g.value || (a.g.id < b.g.id ? -1 : a.g.id > b.g.id ? 1 : 0);
 
-export function rankGiftOffers(world: World, deck: Deck, held: string[], packId: string, offered: string[]): GiftPick[] {
+/** `packId` 가 null 이면 시작 기프트(어느 팩도 아니라 전용이 없다) */
+export function rankGiftOffers(world: World, deck: Deck, held: string[], packId: string | null, offered: string[]): GiftPick[] {
 	if (offered.length === 0) return [];
-	const ranked = rankInput(world, deck, held, [{ id: packId, giftIds: offered }]);
+	const ranked = rankInput(world, deck, held, [{ id: packId ?? '', giftIds: offered }]);
 	const supply = ranked.axisSupply;
 	const resultFit = resultFitOf(world, supply);
 	const owned = new Set(held);

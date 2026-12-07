@@ -8,7 +8,7 @@
  * 판단에 끌려가지 않게). 엔진 판단은 끝에 `save` 가 비교로만 낸다.
  *
  *   { op: 'decks' }                          덱 28(못 짜는 덱은 까닭) · 시드 · 층 수
- *   { op: 'next', deckKey, seed, choices }   지금 층 — 팩 후보(+기프트 풀) 또는 고른 팩의 기프트 후보
+ *   { op: 'next', deckKey, seed, choices }   지금 자리 — 시작 기프트 후보 · 팩 후보(+기프트 풀) · 고른 팩의 보상 회 후보
  *   { op: 'save', deckKey, seed, choices }   B 재생 · A 경로 · 비교 → var/play/<seed>/<key>-<시각>.json
  */
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -35,7 +35,7 @@ const ROLE_KO = { gate: '게이트', free: '자유', backup: '대기' } as const
 
 const choice = z.object({
 	pack: z.string().min(1).nullable(),
-	gift: z.string().min(1).nullable().optional(),
+	gifts: z.array(z.string().min(1).nullable()).max(RULES.giftPicksPerFloor).optional(),
 	note: z.string().max(500).optional(),
 });
 const body = z.discriminatedUnion('op', [
@@ -82,13 +82,15 @@ function namesOf(world: World, c: Comparison): Record<string, string> {
 	};
 	for (const f of c.floors) {
 		f.offeredPacks.forEach(pack);
-		f.offeredGifts.forEach(gift);
 		pack(f.mine.pack);
 		pack(f.aPath.pack);
 		pack(f.engineAtMine.pack?.packId);
-		gift(f.mine.gift);
-		gift(f.aPath.gift);
-		gift(f.engineAtMine.gift?.giftId);
+		for (const r of f.gifts) {
+			r.offered.forEach(gift);
+			gift(r.mine);
+			gift(r.aPath);
+			gift(r.engine?.giftId);
+		}
 	}
 	return out;
 }
@@ -129,15 +131,17 @@ export async function handlePlay(raw: unknown, ctx: PlayContext): Promise<{ stat
 	const deck = ctx.decks.find((d): d is Deck => d.key === req.deckKey && !('infeasible' in d));
 	if (!deck) return bad(`덱 ${req.deckKey} 가 없거나 짤 수 없다`);
 	if (!(RULES.seeds as readonly number[]).includes(req.seed)) return bad(`시드 ${req.seed} 는 ${RULES.seeds.join(', ')} 밖이다`);
-	if (req.choices.length > world.floors) return bad(`선택이 층 수(${world.floors})보다 많다`);
+	// 0층(시작 기프트) + 층 수
+	if (req.choices.length > world.floors + 1) return bad(`선택이 층 수(0–${world.floors})보다 많다`);
+
+	let s;
+	try {
+		s = playState(world, deck, req.seed, req.choices);
+	} catch (e) {
+		return bad((e as Error).message);
+	}
 
 	if (req.op === 'next') {
-		let s;
-		try {
-			s = playState(world, req.seed, req.choices);
-		} catch (e) {
-			return bad((e as Error).message);
-		}
 		const held = new Set(s.held);
 		return {
 			status: 200,
@@ -145,6 +149,9 @@ export async function handlePlay(raw: unknown, ctx: PlayContext): Promise<{ stat
 				floor: s.floor,
 				floors: world.floors,
 				done: s.done,
+				...(s.stage ? { stage: s.stage } : {}),
+				...(s.round !== undefined ? { round: s.round } : {}),
+				rounds: RULES.giftPicksPerFloor,
 				held: s.held.map((id) => giftCard(world, id)),
 				...(s.offeredPacks
 					? {
@@ -155,20 +162,14 @@ export async function handlePlay(raw: unknown, ctx: PlayContext): Promise<{ stat
 							})),
 						}
 					: {}),
-				...(s.pack !== undefined
-					? {
-							pack: { id: s.pack, name: world.packNames.get(s.pack) ?? s.pack },
-							offeredGifts: (s.offeredGifts ?? []).map((g) => giftCard(world, g)),
-						}
-					: {}),
+				...(s.pack !== undefined ? { pack: { id: s.pack, name: world.packNames.get(s.pack) ?? s.pack } } : {}),
+				...(s.offeredGifts ? { offeredGifts: s.offeredGifts.map((g) => giftCard(world, g)) } : {}),
 			},
 		};
 	}
 
-	// save — 15층을 다 골랐어야 한다
-	if (req.choices.length !== world.floors || req.choices.some((c) => c.gift === undefined)) {
-		return bad(`${world.floors}층을 다 고른 뒤에 저장한다`);
-	}
+	// save — 끝 층까지 다 골랐어야 한다
+	if (!s.done) return bad(`${world.floors}층을 다 고른 뒤에 저장한다`);
 	let run;
 	try {
 		run = replayChoices(world, deck, req.seed, req.choices);

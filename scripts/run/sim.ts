@@ -1,5 +1,5 @@
 /**
- * 엔진 시뮬레이션 기록 A — 28덱 × 시드 3.
+ * 엔진 시뮬레이션 기록 A — 28덱 × 시드 3. 0층(시작 기프트) + 1–15층 · 층당 보상 3회.
  *
  *   npm run sim:run
  *
@@ -44,7 +44,7 @@ for (const seed of RULES.seeds) {
 		writeFileSync(join(dir, `${deck.key}.md`), runToMarkdown(world, deck, run));
 	}
 }
-writeFileSync(join(OUT, 'index.md'), indexMarkdown(results, runs));
+writeFileSync(join(OUT, 'index.md'), indexMarkdown(world, results, runs));
 
 const done = performance.now();
 console.log(

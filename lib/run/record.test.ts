@@ -37,25 +37,36 @@ function checkRun(w: World, deck: Deck, seed: number): string {
 	assert.equal(deckRows.length, 12);
 	assert.deepEqual(deckRows.map((r) => r[0]), Array.from({ length: 12 }, (_, n) => String(n + 1)));
 
+	assert.ok(md.includes('상점 미모형 — 층당 보상 3회로 근사'), '규칙 가정');
 	const floorRows = tableRows(md, '층별 선택');
-	assert.equal(floorRows.length, w.floors);
-	assert.deepEqual(floorRows.map((r) => r[0]), Array.from({ length: w.floors }, (_, n) => String(n + 1)));
+	// 0층(시작 기프트) 부터 끝 층까지 빠짐없이
+	assert.deepEqual([...new Set(floorRows.map((r) => r[0]))], Array.from({ length: w.floors + 1 }, (_, n) => String(n)));
+	assert.equal(floorRows[0]![1], '시작 기프트');
 	for (const r of floorRows) {
-		assert.equal(r.length, 8, `열 수 ${r.join('|')}`);
-		// 팩 「왜」 · 기프트 「왜」 — 고르지 않은 층도 까닭을 적는다
-		assert.ok(r[3]!.length > 0, `${r[0]}층 팩 왜`);
-		assert.ok(r[6]!.length > 0, `${r[0]}층 기프트 왜`);
+		assert.equal(r.length, 6, `열 수 ${r.join('|')}`);
+		// 「왜」 — 고르지 않은 자리도 까닭을 적는다
+		assert.ok(r[4]!.length > 0 && r[4] !== '—', `${r[0]}층 ${r[1]} 왜`);
 	}
+	// 층마다 팩 한 행(0층 빼고)
+	for (let f = 1; f <= w.floors; f++) assert.equal(floorRows.filter((r) => r[0] === String(f) && r[1] === '팩').length, 1, `${f}층 팩 행`);
+	// 보유 수는 기록과 같다 — 층의 마지막 행
+	for (const s of run.steps) assert.equal(floorRows.filter((r) => r[0] === String(s.floor)).at(-1)![5], String(s.heldAfter.length), `${s.floor}층 보유 수`);
 	assert.ok(md.includes('## 끝'), '끝 요약');
 	return md;
 }
 
-test('기록: 가짜 세계 — 편성 12행 · 층 표 · 빈 「왜」 없음 · 경계 층 표기', () => {
+test('기록: 가짜 세계 — 편성 12행 · 층 표 · 빈 「왜」 없음 · 경계 층 · 합성 행', () => {
 	const w = fakeWorld();
 	const md = checkRun(w, fakeDeck(w), 1);
 	const rows = tableRows(md, '층별 선택');
-	assert.ok(rows[1]![3]!.includes('후보 없음'));
-	assert.ok(rows[3]![6]!.includes('기프트 후보 없음'));
+	assert.ok(rows.find((r) => r[0] === '2' && r[1] === '팩')![4]!.includes('후보 없음'));
+	assert.ok(rows.find((r) => r[0] === '4' && r[1] === '보상 1')![4]!.includes('기프트 후보 없음'));
+	const fused = rows.find((r) => r[1] === '합성')!;
+	assert.equal(fused[0], '3');
+	assert.equal(fused[3], '진동 결과');
+	assert.ok(fused[4]!.includes('진동 재료 + 파열 재료 소모'), fused[4]);
+	assert.match(md, /합성 1회/);
+	assert.match(md, /\| 진동 결과 \| 진동 \| 4등급 \| 3층 합성 \|/);
 });
 
 test('기록: 실 DB 진동 덱 시드 1 — 1–15층', DB, () => {
@@ -68,7 +79,7 @@ test('기록: 목차 — 28덱 · 시드별 링크 · 불가 덱은 까닭', DB,
 	const results: DeckResult[] = allDeckSpecs().map((k) => buildDeck(world!, k));
 	const decks = results.filter((d): d is Deck => !('infeasible' in d)).slice(0, 2);
 	const runs = decks.flatMap((d) => [1, 2, 3].map((s) => simulateRun(world!, d, s, engineChooser())));
-	const md = indexMarkdown(results, runs);
+	const md = indexMarkdown(world!, results, runs);
 	const rows = tableRows(md, '덱');
 	assert.equal(rows.length, 28);
 	assert.ok(md.includes(`](1/${decks[0]!.key}.md)`));

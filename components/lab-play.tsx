@@ -32,9 +32,15 @@ interface PackOffer {
 }
 
 interface NextView {
+	/** 0 은 시작 기프트 */
 	floor: number;
 	floors: number;
 	done: boolean;
+	stage?: 'start' | 'pack' | 'gift';
+	/** 보상 단계의 회(0부터) */
+	round?: number;
+	/** 층당 보상 회 수 */
+	rounds: number;
 	held: GiftCard[];
 	offeredPacks?: PackOffer[];
 	pack?: { id: string; name: string };
@@ -47,7 +53,7 @@ interface Saved {
 	names: Record<string, string>;
 }
 
-/** 한 덱 · 시드의 진행. 마지막 선택에 `gift` 키가 없으면 기프트 단계다 */
+/** 한 덱 · 시드의 진행. `choices[n]` 이 n 층(0 은 시작 기프트)이고, `gifts` 는 보상 회 순서다 */
 interface Stored {
 	choices: PlayChoice[];
 	/** 고르는 중(아직 다음 층으로 안 넘긴) 기프트와 이유 */
@@ -56,7 +62,8 @@ interface Stored {
 }
 
 const LAST = 'lab-play:last';
-const storeKey = (deck: string, seed: number) => `lab-play:${deck}:${seed}`;
+// 런 모형이 바뀌어(0층 · 층당 보상 3회) 옛 진행과 꼴이 다르다 — 키를 갈아 옛 것을 읽지 않는다
+const storeKey = (deck: string, seed: number) => `lab-play2:${deck}:${seed}`;
 
 function readStored(key: string): Stored {
 	try {
@@ -152,7 +159,15 @@ export function LabPlay() {
 	}, []);
 
 	const pickPack = (id: string) => update((d) => ({ choices: [...d.choices, { pack: id }] }));
-	const undoPack = () => update((d) => ({ choices: d.choices.slice(0, -1) }));
+	/** 한 걸음 되돌리기 — 이 층의 보상을 하나 지우거나, 보상이 없으면 팩을 지운다 */
+	const undoStep = () =>
+		update((d) => {
+			const last = d.choices.at(-1);
+			if (last?.gifts && last.gifts.length > 0) {
+				return { choices: [...d.choices.slice(0, -1), { ...last, gifts: last.gifts.slice(0, -1) }] };
+			}
+			return { choices: d.choices.slice(0, -1) };
+		});
 	const selectGift = (id: string) => update((d) => ({ ...d, draft: { ...d.draft, gift: id } }));
 	const setNote = (note: string) => update((d) => ({ ...d, draft: { ...d.draft, note } }));
 
@@ -162,12 +177,14 @@ export function LabPlay() {
 		update((d) => {
 			const note = d.draft?.note?.trim();
 			const withNote = (c: PlayChoice): PlayChoice => (note ? { ...c, note } : c);
-			if (view.pack) {
-				const gift = (view.offeredGifts?.length ?? 0) === 0 ? null : (d.draft?.gift ?? null);
-				return { choices: [...d.choices.slice(0, -1), withNote({ pack: view.pack.id, gift })] };
+			const gift = d.draft?.gift ?? null;
+			if (view.stage === 'start') return { choices: [withNote({ pack: null, gifts: [gift] })] };
+			if (view.stage === 'gift') {
+				const last = d.choices.at(-1)!;
+				return { choices: [...d.choices.slice(0, -1), withNote({ ...last, gifts: [...(last.gifts ?? []), gift] })] };
 			}
 			// 팩 후보가 없던 층
-			return { choices: [...d.choices, withNote({ pack: null, gift: null })] };
+			return { choices: [...d.choices, withNote({ pack: null })] };
 		});
 	};
 
@@ -224,7 +241,9 @@ export function LabPlay() {
 				</span>
 				<span className={css.spacer} />
 				{view ? (
-					<span className="tag">{view.done ? `${view.floors}층 끝` : `${view.floor} / ${view.floors}층`}</span>
+					<span className="tag">
+						{view.done ? `${view.floors}층 끝` : view.floor === 0 ? '시작 기프트' : `${view.floor} / ${view.floors}층`}
+					</span>
 				) : null}
 				<button type="button" className="chip" onClick={restart} disabled={!data || (data.choices.length === 0 && !data.saved)}>
 					처음부터
@@ -252,10 +271,17 @@ export function LabPlay() {
 								</button>
 							</Panel>
 						)
-					) : view.pack ? (
-						<Panel title={`${view.floor}층 — ${view.pack.name}의 기프트`} hint={`후보 ${view.offeredGifts?.length ?? 0}`}>
+					) : view.offeredGifts ? (
+						<Panel
+							title={
+								view.stage === 'start'
+									? '시작 기프트 — 덱 키워드 최저 등급 중 하나'
+									: `${view.floor}층 — ${view.pack?.name ?? ''} 보상 ${(view.round ?? 0) + 1}/${view.rounds}`
+							}
+							hint={`후보 ${view.offeredGifts.length}`}
+						>
 							{(view.offeredGifts?.length ?? 0) === 0 ? (
-								<Nothing kind="absent">기프트 후보 없음 — 이 팩의 기프트가 전부 보유 · 합성 결과물이다.</Nothing>
+								<Nothing kind="absent">기프트 후보 없음</Nothing>
 							) : (
 								<div className={css.cards}>
 									{view.offeredGifts!.map((g) => (
@@ -287,16 +313,18 @@ export function LabPlay() {
 								/>
 							</label>
 							<div className={css.actions}>
-								<button type="button" className="chip" onClick={undoPack} disabled={busy}>
-									← 팩 다시 고르기
-								</button>
+								{view.stage === 'gift' ? (
+									<button type="button" className="chip" onClick={undoStep} disabled={busy}>
+										{(view.round ?? 0) === 0 ? '← 팩 다시 고르기' : '← 이전 보상 다시 고르기'}
+									</button>
+								) : null}
 								<button
 									type="button"
 									className="ui-button ui-primary"
 									onClick={commit}
 									disabled={busy || ((view.offeredGifts?.length ?? 0) > 0 && !draft?.gift)}
 								>
-									{view.floor === view.floors ? '마치기' : '다음 층 →'}
+									{view.floor === view.floors && (view.round ?? 0) === view.rounds - 1 ? '마치기' : '다음 →'}
 								</button>
 							</div>
 						</Panel>
@@ -405,7 +433,7 @@ function ComparisonView({ saved }: { saved: Saved }) {
 	const { comparison: c, names } = saved;
 	const name = (id: string | null | undefined) => (id ? (names[id] ?? id) : '—');
 	const packHit = c.floors.filter((f) => f.offeredPacks.length > 0 && f.packMatch).length;
-	const giftHit = c.floors.filter((f) => f.giftMatch === true).length;
+	const giftHit = c.floors.flatMap((f) => f.gifts).filter((r) => r.match === true).length;
 	const note = (f: FloorCompare) => (f.mine.note ? <div className={css.reason}>「{f.mine.note}」</div> : null);
 
 	return (
@@ -475,39 +503,41 @@ function ComparisonView({ saved }: { saved: Saved }) {
 							</tr>
 						</thead>
 						<tbody>
-							{c.floors.map((f) => (
-								<tr key={f.floor}>
-									<td>{f.floor}</td>
-									<td>
-										{f.offeredGifts.length === 0 ? (
-											<span className="absent">{f.stepNote ?? '—'}</span>
-										) : (
-											f.offeredGifts.map((g) => <div key={g}>{name(g)}</div>)
-										)}
-									</td>
-									<td>
-										{f.mine.gift ? name(f.mine.gift) : '—'}
-										{note(f)}
-									</td>
-									<td>
-										{f.engineAtMine.gift ? (
-											<>
-												<strong>{f.engineAtMine.gift.name}</strong> <span className="card-meta">{f.engineAtMine.gift.score.toFixed(2)}</span>
-												{f.giftMatch === null && f.offeredGifts.length > 0 ? (
-													<div className="card-meta">엔진은 다른 팩을 골랐다 — 내 팩 안의 1위</div>
-												) : null}
-												<Why lines={f.engineAtMine.gift.why} />
-											</>
-										) : (
-											'—'
-										)}
-									</td>
-									<td>{name(f.aPath.gift)}</td>
-									<td>
-										<Mark match={f.giftMatch} />
-									</td>
-								</tr>
-							))}
+							{c.floors.flatMap((f) =>
+								(f.gifts.length > 0 ? f.gifts : [null]).map((r, n) => (
+									<tr key={`${f.floor}-${n}`}>
+										<td>{f.floor === 0 ? '시작' : r ? `${f.floor}층 보상 ${r.round + 1}` : f.floor}</td>
+										<td>
+											{!r || r.offered.length === 0 ? (
+												<span className="absent">{f.stepNote ?? '—'}</span>
+											) : (
+												r.offered.map((g) => <div key={g}>{name(g)}</div>)
+											)}
+										</td>
+										<td>
+											{r?.mine ? name(r.mine) : '—'}
+											{n === 0 ? note(f) : null}
+										</td>
+										<td>
+											{r?.engine ? (
+												<>
+													<strong>{r.engine.name}</strong> <span className="card-meta">{r.engine.score.toFixed(2)}</span>
+													{r.match === null && r.offered.length > 0 ? (
+														<div className="card-meta">엔진은 다른 팩을 골랐다 — 내 팩 안의 1위</div>
+													) : null}
+													<Why lines={r.engine.why} />
+												</>
+											) : (
+												'—'
+											)}
+										</td>
+										<td>{name(r?.aPath)}</td>
+										<td>
+											<Mark match={r?.match ?? null} />
+										</td>
+									</tr>
+								)),
+							)}
 						</tbody>
 					</table>
 				</div>

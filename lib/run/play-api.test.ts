@@ -22,20 +22,24 @@ function ctx(root = '/nonexistent'): PlayContext {
 	};
 }
 
-/** 화면처럼 한 층씩 — 팩은 첫 후보, 기프트는 첫 후보 */
+/** 화면처럼 한 걸음씩 — 시작 기프트 · 팩 · 보상 회 모두 첫 후보 */
 async function playAll(c: PlayContext): Promise<PlayChoice[]> {
 	const choices: PlayChoice[] = [];
-	for (let i = 0; i < 20; i++) {
+	for (let i = 0; i < 80; i++) {
 		const r = (await handlePlay({ op: 'next', deckKey: 'VIBRATION', seed: 1, choices }, c)) as {
 			status: number;
-			body: { done: boolean; offeredPacks?: Array<{ id: string }>; offeredGifts?: Array<{ id: string }> };
+			body: { done: boolean; stage?: string; floor: number; offeredPacks?: Array<{ id: string }>; offeredGifts?: Array<{ id: string }> };
 		};
 		assert.equal(r.status, 200);
 		if (r.body.done) return choices;
-		if (r.body.offeredGifts) {
-			choices[choices.length - 1] = { ...choices.at(-1)!, gift: r.body.offeredGifts[0]?.id ?? null, note: `${choices.length}층 이유` };
+		const first = r.body.offeredGifts?.[0]?.id ?? null;
+		if (r.body.stage === 'start') {
+			choices.push({ pack: null, gifts: [first], note: '시작 이유' });
+		} else if (r.body.stage === 'gift') {
+			const last = choices.at(-1)!;
+			choices[choices.length - 1] = { ...last, gifts: [...(last.gifts ?? []), first], note: `${r.body.floor}층 이유` };
 		} else if (r.body.offeredPacks!.length === 0) {
-			choices.push({ pack: null, gift: null });
+			choices.push({ pack: null });
 		} else {
 			choices.push({ pack: r.body.offeredPacks![0]!.id });
 		}
@@ -93,24 +97,42 @@ test('decks — 덱 목록(못 짜는 덱은 까닭) · 시드', async () => {
 	assert.equal(r.body.decks[1]!.infeasible, true);
 });
 
-test('next — 지금 층의 후보만 내고 엔진 순위 · 점수 · 근거는 내지 않는다', async () => {
+test('next — 지금 자리의 후보만 내고 엔진 순위 · 점수 · 근거는 내지 않는다', async () => {
 	const c = ctx();
-	const r = (await handlePlay({ op: 'next', deckKey: 'VIBRATION', seed: 1, choices: [] }, c)) as { status: number; body: Record<string, unknown> };
+	const next = async (choices: PlayChoice[]) =>
+		(await handlePlay({ op: 'next', deckKey: 'VIBRATION', seed: 1, choices }, c)) as { status: number; body: Record<string, unknown> };
+	// 0층 — 시작 기프트
+	const s0 = await next([]);
+	assert.equal(s0.status, 200);
+	assert.equal(s0.body.floor, 0);
+	assert.equal(s0.body.stage, 'start');
+	assert.equal(s0.body.rounds, 3);
+	assert.deepEqual((s0.body.offeredGifts as Array<{ id: string }>).map((g) => g.id), ['g4']);
+
+	const start: PlayChoice = { pack: null, gifts: ['g4'] };
+	const r = await next([start]);
 	assert.equal(r.status, 200);
 	assert.equal(r.body.floor, 1);
+	assert.equal(r.body.stage, 'pack');
 	assert.equal(r.body.done, false);
-	const packs = r.body.offeredPacks as Array<{ id: string; name: string; gifts: Array<{ id: string; label: string }> }>;
+	const packs = r.body.offeredPacks as Array<{ id: string; name: string; gifts: Array<{ id: string; label: string; held?: boolean }> }>;
 	assert.deepEqual(packs.map((p) => p.id), ['P1']);
 	assert.equal(packs[0]!.name, '팩1');
 	assert.deepEqual(packs[0]!.gifts.map((g) => g.id), ['g1', 'g3', 'g4']);
 	assert.equal(packs[0]!.gifts[0]!.label, '진동 · 3등급');
+	assert.equal(packs[0]!.gifts[2]!.held, true);
 
-	const g = (await handlePlay({ op: 'next', deckKey: 'VIBRATION', seed: 1, choices: [{ pack: 'P1' }] }, c)) as { status: number; body: Record<string, unknown> };
+	const g = await next([start, { pack: 'P1' }]);
 	assert.equal(g.body.floor, 1);
+	assert.equal(g.body.stage, 'gift');
+	assert.equal(g.body.round, 0);
 	assert.deepEqual((g.body.pack as { id: string }).id, 'P1');
-	assert.equal((g.body.offeredGifts as unknown[]).length, 3);
+	assert.equal((g.body.offeredGifts as unknown[]).length, 2);
+	const g2 = await next([start, { pack: 'P1', gifts: ['g1'] }]);
+	assert.equal(g2.body.round, 1);
+	assert.deepEqual((g2.body.offeredGifts as Array<{ id: string }>).map((x) => x.id), ['g3']);
 
-	for (const x of [r, g]) {
+	for (const x of [s0, r, g, g2]) {
 		const json = JSON.stringify(x.body);
 		for (const word of ['score', 'why', 'Ranking', 'fire', 'value']) assert.ok(!json.includes(`"${word}`), `${word} 가 새어 나갔다`);
 	}
@@ -122,8 +144,9 @@ test('next · save — 틀린 요청은 400', async () => {
 	assert.equal((await call({ op: 'nope' })).status, 400);
 	assert.equal((await call({ op: 'next', deckKey: 'CHARGE', seed: 1, choices: [] })).status, 400);
 	assert.equal((await call({ op: 'next', deckKey: 'VIBRATION', seed: 9, choices: [] })).status, 400);
-	assert.equal((await call({ op: 'next', deckKey: 'VIBRATION', seed: 1, choices: [{ pack: 'P2', gift: null }] })).status, 400);
-	assert.equal((await call({ op: 'save', deckKey: 'VIBRATION', seed: 1, choices: [{ pack: 'P1', gift: 'g1' }] })).status, 400);
+	assert.equal((await call({ op: 'next', deckKey: 'VIBRATION', seed: 1, choices: [{ pack: null, gifts: ['g4'] }, { pack: 'P2' }] })).status, 400);
+	assert.equal((await call({ op: 'next', deckKey: 'VIBRATION', seed: 1, choices: [{ pack: null, gifts: ['g4', 'g1', 'g3', 'g5'] }] })).status, 400);
+	assert.equal((await call({ op: 'save', deckKey: 'VIBRATION', seed: 1, choices: [{ pack: null, gifts: ['g4'] }, { pack: 'P1', gifts: ['g1'] }] })).status, 400);
 });
 
 test('끝까지 진행 → save 가 B 기록과 비교를 var/play/<seed>/<key>-<시각>.json 에 쓴다', async () => {
@@ -131,7 +154,7 @@ test('끝까지 진행 → save 가 B 기록과 비교를 var/play/<seed>/<key>-
 	try {
 		const c = ctx(root);
 		const choices = await playAll(c);
-		assert.equal(choices.length, 6);
+		assert.equal(choices.length, 7);
 		const r = (await handlePlay({ op: 'save', deckKey: 'VIBRATION', seed: 1, choices }, c)) as {
 			status: number;
 			body: { path: string; comparison: { floors: unknown[]; packAgree: number }; names: Record<string, string> };
@@ -142,8 +165,10 @@ test('끝까지 진행 → save 가 B 기록과 비교를 var/play/<seed>/<key>-
 		const saved = JSON.parse(readFileSync(join(root, r.body.path), 'utf8'));
 		assert.equal(saved.run.kind, 'B');
 		assert.equal(saved.run.createdAt, '2026-12-07T01:02:03.456Z');
-		assert.equal(saved.run.steps[0].reason, '1층 이유');
-		assert.equal(saved.comparison.floors.length, 6);
+		assert.equal(saved.run.steps[0].reason, '시작 이유');
+		assert.equal(saved.run.steps[1].reason, '1층 이유');
+		assert.equal(saved.comparison.floors.length, 7);
+		assert.equal(saved.comparison.giftAgree >= 0, true);
 		assert.equal(r.body.names.P1, '팩1');
 		// A 경로는 같은 덱 · 시드의 엔진 런
 		const a = simulateRun(c.world, c.decks[0] as never, 1, engineChooser());

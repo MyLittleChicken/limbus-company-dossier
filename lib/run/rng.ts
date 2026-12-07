@@ -51,3 +51,35 @@ export function sample<T>(items: readonly T[], k: number, rng: () => number): T[
 	}
 	return pool.slice(0, n);
 }
+
+/**
+ * 가중 비복원 표본 — 한 번에 하나씩, 남은 것의 무게 비례로 뽑는다. 입력 순서와 무관하게
+ * 결정적이다(입력을 정렬한 뒤 뽑는다). 무게가 0 이하인 것은 안 뽑힌다. `k` 가 뽑을 수 있는
+ * 수보다 크면 전부 돌려준다.
+ */
+export function weightedSample<T>(items: readonly T[], weightOf: (item: T) => number, k: number, rng: () => number): T[] {
+	const pool = [...items]
+		.sort((a, b) => {
+			const x = String(a);
+			const y = String(b);
+			return x < y ? -1 : x > y ? 1 : 0;
+		})
+		.map((item) => ({ item, w: weightOf(item) }))
+		.filter((e) => e.w > 0);
+	const out: T[] = [];
+	while (out.length < k && pool.length > 0) {
+		const total = pool.reduce((s, e) => s + e.w, 0);
+		let r = rng() * total;
+		let at = pool.length - 1;
+		for (let i = 0; i < pool.length; i++) {
+			r -= pool[i]!.w;
+			if (r < 0) {
+				at = i;
+				break;
+			}
+		}
+		out.push(pool[at]!.item);
+		pool.splice(at, 1);
+	}
+	return out;
+}

@@ -5,9 +5,9 @@
  * 간 팩이 갈려 후보부터 달라진다. 그래서 A 경로(엔진이 혼자 간 길)와 견주지 않고, B 의 그 층
  * 상태에서 엔진이 1위로 꼽은 것과 견준다. A 경로는 참고 칸으로만 싣는다.
  *
- *   팩 일치    B 선택 === 그 층 B 상태의 엔진 1위. 후보가 없던 층은 분모에서 뺀다
- *   기프트 일치 B 와 엔진이 같은 팩일 때만 센다. 아니면 null(분모에서 뺀다).
- *              기프트 후보가 없던 층도 null 이다
+ *   팩 일치    B 선택 === 그 층 B 상태의 엔진 1위. 후보가 없던 층(0층 포함)은 분모에서 뺀다
+ *   기프트 일치 보상 회마다 센다 — B 와 엔진이 같은 팩일 때만(0층 시작 기프트는 늘). 아니면
+ *              null(분모에서 뺀다). 후보가 없던 회도 null 이다
  *
  * 점수와 근거는 여기서 세지 않는다 — 재생은 `simulateRun`(kind B)이고 순위는 그 안의
  * `rank.ts` 가 낸다.
@@ -26,13 +26,14 @@ import type { Deck } from './deck';
 import type { World } from './world';
 
 /**
- * 화면이 보내는 한 층의 선택. 배열의 n 번째가 n+1 층이다.
- * `gift` 가 **없으면**(키 자체가 없으면) 「팩은 골랐고 기프트는 아직」 이다 — `playState` 만 받는다.
- * `gift: null` 은 「기프트를 안 골랐다」(후보가 없던 층 포함)다.
+ * 화면이 보내는 한 층의 선택. **배열의 n 번째가 n 층이다** — 0 번째는 시작 기프트(`pack: null`,
+ * `gifts: [하나]`)다.
+ * `gifts` 는 보상 회 순서다. 지금 층에서 아직 고르지 않은 회는 **비워 둔다**(키가 없거나 짧다) —
+ * `playState` 만 받는다. `null` 은 「그 회에 기프트를 안 골랐다」다.
  */
 export interface PlayChoice {
 	pack: string | null;
-	gift?: string | null | undefined;
+	gifts?: Array<string | null> | undefined;
 	/** 사람이 적은 한 줄 이유 */
 	note?: string | undefined;
 }
@@ -40,16 +41,28 @@ export interface PlayChoice {
 /** B 기록의 한 층 — 사람이 적은 이유가 붙는다(`note` 는 시스템 메모라 따로 둔다) */
 export type PlayStep = FloorStep & { reason?: string };
 
+/** 보상 한 회의 비교 */
+export interface RoundCompare {
+	round: number;
+	/** B 상태의 후보 */
+	offered: string[];
+	mine: string | null;
+	/** 그 회 B 상태에서 엔진 1위 */
+	engine: GiftPick | null;
+	/** 엔진이 혼자 간 길(A)의 같은 층 · 같은 회 선택 */
+	aPath: string | null;
+	/** 엔진과 같은 팩일 때만(0층은 늘) 센다. 후보가 없던 회도 null */
+	match: boolean | null;
+}
+
 export interface FloorCompare {
 	floor: number;
 	offeredPacks: string[];
-	/** 고른 팩의 기프트 후보(B 상태) — 팩을 안 골랐거나 후보가 없으면 [] */
-	offeredGifts: string[];
-	mine: { pack: string | null; gift: string | null; note?: string };
-	engineAtMine: { pack: PackPick | null; gift: GiftPick | null };
-	aPath: { pack: string | null; gift: string | null };
+	mine: { pack: string | null; note?: string };
+	engineAtMine: { pack: PackPick | null };
+	aPath: { pack: string | null };
 	packMatch: boolean;
-	giftMatch: boolean | null;
+	gifts: RoundCompare[];
 	/** 「후보 없음」 · 「기프트 후보 없음」 … — 그 층 B 기록의 시스템 메모 */
 	stepNote?: string;
 }
@@ -62,7 +75,7 @@ export interface Comparison {
 	giftAgree: number;
 	/** 팩 일치율의 분모 — 후보가 있던 층 수 */
 	packCounted: number;
-	/** 기프트 일치율의 분모 — `giftMatch !== null` 인 층 수 */
+	/** 기프트 일치율의 분모 — `match !== null` 인 회 수 */
 	giftCounted: number;
 }
 
@@ -75,90 +88,115 @@ export function replayChoices(world: World, deck: Deck, seed: number, choices: R
 		world,
 		deck,
 		seed,
-		scriptedChooser(choices.map((c, n) => ({ floor: n + 1, pack: c.pack, gift: c.gift ?? null }))),
+		scriptedChooser(choices.map((c, n) => ({ floor: n, pack: c.pack, gifts: c.gifts ?? [] }))),
 		'B',
 	);
-	run.steps.forEach((s, n) => {
-		const note = choices[n]?.note?.trim();
+	run.steps.forEach((s) => {
+		const note = choices[s.floor]?.note?.trim();
 		if (note) (s as PlayStep).reason = note;
 	});
 	return run;
 }
 
 export interface PlayState {
-	/** 지금 고를 층. 끝났으면 `world.floors + 1` */
+	/** 지금 고를 층(0 은 시작 기프트). 끝났으면 `world.floors + 1` */
 	floor: number;
 	done: boolean;
-	/** 지금까지 얻은 기프트 — 얻은 순서 */
+	/** 지금 단계 — 시작 기프트 · 팩 · 보상. 끝났으면 없다 */
+	stage?: 'start' | 'pack' | 'gift';
+	/** 보상 단계의 회(0부터) */
+	round?: number;
+	/** 지금까지 얻은 기프트 — 얻은 순서(합성 재료는 빠지고 결과물이 붙는다) */
 	held: string[];
 	/** 팩 단계 — 이 층의 팩 후보(없으면 []) */
 	offeredPacks?: string[];
-	/** 기프트 단계 — 이 층에서 고른 팩 */
+	/** 보상 단계 — 이 층에서 고른 팩 */
 	pack?: string;
-	/** 기프트 단계 — 그 팩의 기프트 후보(없으면 []) */
+	/** 시작 기프트 · 보상 단계 — 기프트 후보 */
 	offeredGifts?: string[];
 }
 
 /**
- * 지금까지의 선택으로 지금 층의 후보를 낸다 — **순위를 세지 않는다**(플레이 중에는 엔진 판단을
- * 숨긴다). 지금 층까지만 걷고 멈춘다.
+ * 지금까지의 선택으로 지금 자리의 후보를 낸다 — **순위를 세지 않는다**(플레이 중에는 엔진 판단을
+ * 숨긴다). 지금 자리까지만 걷고 멈춘다.
  *
  * 걸음은 `simulateRun` 과 같은 `walkFloors` 다 — 순위를 세는 고리만 없다.
  */
-export function playState(world: World, seed: number, choices: ReadonlyArray<PlayChoice>): PlayState {
-	const end = walkFloors(world, seed, {
+export function playState(world: World, deck: Pick<Deck, 'keywords'>, seed: number, choices: ReadonlyArray<PlayChoice>): PlayState {
+	const end = walkFloors(world, deck, seed, {
 		// 선택이 다 떨어진 자리에서 멈춘다. 빈 후보는 재생(`simulateRun`)처럼 묻지 않고 null
 		pickPack: (floor, offered) => {
-			const c = choices[floor - 1];
+			const c = choices[floor];
 			if (!c) return STOP;
 			return offered.length === 0 ? null : c.pack;
 		},
-		pickGift: (floor, _pack, offered) => {
-			const c = choices[floor - 1]!;
-			if (c.gift === undefined) {
-				if (floor !== choices.length) throw new Error(`${floor}층 기프트가 비었는데 뒤 층 선택이 있다`);
+		pickGift: ({ floor, round }) => {
+			const c = choices[floor];
+			const gift = c?.gifts?.[round];
+			if (gift === undefined) {
+				if (floor < choices.length - 1) throw new Error(`${floor}층 보상 ${round + 1}회가 비었는데 뒤 층 선택이 있다`);
 				return STOP;
 			}
-			return offered.length === 0 ? null : c.gift;
+			return gift;
 		},
 	});
 	if (!end.stopped) return { floor: world.floors + 1, done: true, held: end.held };
-	if (end.stage === 'pack') return { floor: end.floor, done: false, held: end.held, offeredPacks: end.offeredPacks };
-	return { floor: end.floor, done: false, held: end.held, pack: end.packId, offeredGifts: end.offeredGifts };
+	if (end.stage === 'pack') {
+		return { floor: end.floor, done: false, stage: 'pack', held: end.held, offeredPacks: end.offeredPacks };
+	}
+	return {
+		floor: end.floor,
+		done: false,
+		stage: end.packId === null ? 'start' : 'gift',
+		round: end.round,
+		held: end.held,
+		...(end.packId !== null ? { pack: end.packId } : {}),
+		offeredGifts: end.offeredGifts,
+	};
 }
 
 const rate = (hit: number, of: number) => (of === 0 ? 0 : hit / of);
 
 export function compareRuns(b: RunRecord, a: RunRecord): Comparison {
-	const floors = b.steps.map((s, n): FloorCompare => {
-		const aStep = a.steps[n];
+	const aBy = new Map(a.steps.map((s) => [s.floor, s]));
+	const floors = b.steps.map((s): FloorCompare => {
+		const aStep = aBy.get(s.floor);
 		const pack = s.packRanking[0] ?? null;
-		const gift = s.giftRanking[0] ?? null;
-		const samePack = s.chosenPack !== null && pack?.packId === s.chosenPack;
+		// 0층(시작 기프트)은 팩이 없다 — 늘 같은 자리다
+		const samePack = s.floor === 0 || (s.chosenPack !== null && pack?.packId === s.chosenPack);
 		const reason = (s as PlayStep).reason;
 		const f: FloorCompare = {
 			floor: s.floor,
 			offeredPacks: s.offeredPacks,
-			offeredGifts: s.offeredGifts,
-			mine: { pack: s.chosenPack, gift: s.chosenGift, ...(reason ? { note: reason } : {}) },
-			engineAtMine: { pack, gift },
-			aPath: { pack: aStep?.chosenPack ?? null, gift: aStep?.chosenGift ?? null },
+			mine: { pack: s.chosenPack, ...(reason ? { note: reason } : {}) },
+			engineAtMine: { pack },
+			aPath: { pack: aStep?.chosenPack ?? null },
 			packMatch: s.chosenPack === (pack?.packId ?? null),
-			giftMatch: samePack && s.offeredGifts.length > 0 ? s.chosenGift === (gift?.giftId ?? null) : null,
+			gifts: s.gifts.map((r, n) => {
+				const engine = r.ranking[0] ?? null;
+				return {
+					round: n,
+					offered: r.offered,
+					mine: r.chosen,
+					engine,
+					aPath: aStep?.gifts[n]?.chosen ?? null,
+					match: samePack && r.offered.length > 0 ? r.chosen === (engine?.giftId ?? null) : null,
+				};
+			}),
 		};
 		if (s.note) f.stepNote = s.note;
 		return f;
 	});
 	const packFloors = floors.filter((f) => f.offeredPacks.length > 0);
-	const giftFloors = floors.filter((f) => f.giftMatch !== null);
+	const rounds = floors.flatMap((f) => f.gifts).filter((r) => r.match !== null);
 	return {
 		deckKey: b.deckKey,
 		seed: b.seed,
 		floors,
 		packAgree: rate(packFloors.filter((f) => f.packMatch).length, packFloors.length),
-		giftAgree: rate(giftFloors.filter((f) => f.giftMatch).length, giftFloors.length),
+		giftAgree: rate(rounds.filter((r) => r.match).length, rounds.length),
 		packCounted: packFloors.length,
-		giftCounted: giftFloors.length,
+		giftCounted: rounds.length,
 	};
 }
 
@@ -186,7 +224,7 @@ function namer(p: SavedPlay): (id: string | null) => string {
 	const dict = new Map<string, string>();
 	for (const s of p.run.steps) {
 		for (const x of s.packRanking) dict.set(x.packId, x.name);
-		for (const x of s.giftRanking) dict.set(x.giftId, x.name);
+		for (const r of s.gifts) for (const x of r.ranking) dict.set(x.giftId, x.name);
 	}
 	for (const [id, name] of Object.entries(p.names ?? {})) dict.set(id, name);
 	return (id) => (id === null ? '안 고름' : (dict.get(id) ?? id));
@@ -219,12 +257,12 @@ export function compareMarkdown(plays: ReadonlyArray<SavedPlay>): string {
 			.sort((x, y) => x.comparison.seed - y.comparison.seed || (x.run.createdAt ?? '').localeCompare(y.run.createdAt ?? ''));
 		const all = list.flatMap((p) => p.comparison.floors);
 		const packOf = all.filter((f) => f.offeredPacks.length > 0);
-		const giftOf = all.filter((f) => f.giftMatch !== null);
+		const giftOf = all.flatMap((f) => f.gifts).filter((r) => r.match !== null);
 		out.push(`## ${key}`);
 		out.push('');
 		out.push(
 			`플레이 ${list.length} · 팩 ${pct(packOf.filter((f) => f.packMatch).length, packOf.length)} · ` +
-				`기프트 ${pct(giftOf.filter((f) => f.giftMatch).length, giftOf.length)}`,
+				`기프트 ${pct(giftOf.filter((r) => r.match).length, giftOf.length)}`,
 		);
 		out.push('');
 		out.push(row(['층', '팩 일치', '기프트 일치']));
@@ -233,12 +271,12 @@ export function compareMarkdown(plays: ReadonlyArray<SavedPlay>): string {
 		for (const n of floorNos) {
 			const at = all.filter((f) => f.floor === n);
 			const p = at.filter((f) => f.offeredPacks.length > 0);
-			const g = at.filter((f) => f.giftMatch !== null);
+			const g = at.flatMap((f) => f.gifts).filter((r) => r.match !== null);
 			out.push(
 				row([
 					String(n),
 					p.length === 0 ? '—' : `${p.filter((f) => f.packMatch).length}/${p.length}`,
-					g.length === 0 ? '—' : `${g.filter((f) => f.giftMatch).length}/${g.length}`,
+					g.length === 0 ? '—' : `${g.filter((r) => r.match).length}/${g.length}`,
 				]),
 			);
 		}
@@ -255,9 +293,11 @@ export function compareMarkdown(plays: ReadonlyArray<SavedPlay>): string {
 						`- 시드 ${p.comparison.seed} · ${f.floor}층 · 팩: 내 선택 ${name(f.mine.pack)} — 엔진 1위 ${name(f.engineAtMine.pack?.packId ?? null)}${why}`,
 					);
 				}
-				if (f.giftMatch === false) {
+				for (const r of f.gifts) {
+					if (r.match !== false) continue;
+					const at = f.floor === 0 ? '시작 기프트' : `보상 ${r.round + 1}회`;
 					lines.push(
-						`- 시드 ${p.comparison.seed} · ${f.floor}층 · 기프트: 내 선택 ${name(f.mine.gift)} — 엔진 1위 ${name(f.engineAtMine.gift?.giftId ?? null)}${why}`,
+						`- 시드 ${p.comparison.seed} · ${f.floor}층 ${at} · 기프트: 내 선택 ${name(r.mine)} — 엔진 1위 ${name(r.engine?.giftId ?? null)}${why}`,
 					);
 				}
 			}

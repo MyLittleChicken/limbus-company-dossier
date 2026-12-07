@@ -106,6 +106,7 @@ export function fakeWorld(): World {
 		exclusive: new Set(['g1|P1']),
 		fusionResults: new Set(['R1']),
 		resultKeyword: new Map([['R1', 'Vibration']]),
+		resultTier: new Map([['R1', 4]]),
 		resultNames: new Map([['R1', '진동 결과']]),
 		identities,
 	};
