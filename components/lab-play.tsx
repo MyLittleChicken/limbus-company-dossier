@@ -473,7 +473,10 @@ function ComparisonView({ saved }: { saved: Saved }) {
 									<td>
 										{f.engineAtMine.pack ? (
 											<>
-												<strong>{f.engineAtMine.pack.name}</strong> <span className="card-meta">{f.engineAtMine.pack.score.toFixed(2)}</span>
+												<strong>{f.engineAtMine.pack.name}</strong>{' '}
+												<span className="card-meta">
+													{f.engineAtMine.pack.noData ? '기프트 데이터 없음(미수집)' : f.engineAtMine.pack.score.toFixed(2)}
+												</span>
 												<Why lines={f.engineAtMine.pack.why} />
 											</>
 										) : (

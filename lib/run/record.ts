@@ -41,7 +41,10 @@ function floorRows(world: World, s: FloorStep, heldBefore: number): string[][] {
 	const f = String(s.floor);
 	let held = heldBefore;
 	if (s.floor > 0) {
-		const packs = s.packRanking.length > 0 ? s.packRanking.map((p) => `${p.name} ${f2(p.score)}`).join('<br>') : '—';
+		const packs =
+			s.packRanking.length > 0
+				? s.packRanking.map((p) => `${p.name} ${p.noData ? '기프트 데이터 없음(미수집)' : f2(p.score)}`).join('<br>')
+				: '—';
 		const why =
 			s.chosenPack === null
 				? (s.note ?? '—')

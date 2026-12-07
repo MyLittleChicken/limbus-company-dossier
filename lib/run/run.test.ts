@@ -262,19 +262,3 @@ test('런(실 DB): 같은 입력 두 번이면 JSON 이 같다', DB, () => {
 	const c = JSON.stringify(simulateRun(world!, deck, 3, engineChooser()));
 	assert.notEqual(a, c);
 });
-
-test('팩 순위: 점수 동점이면 빈 팩보다 기프트 있는 팩이 앞선다', () => {
-	const w = fakeWorld();
-	// 발동 조건이 없는 기프트만 가진 팩 → 발동 0 → 점수 0. 빈 팩도 0 이다
-	w.packGifts.set('P0', []);
-	w.packGifts.set('P8', ['g2', 'g6']);
-	w.packNames.set('P0', '빈팩');
-	w.packNames.set('P8', '팩8');
-	const r = rankPackOffers(w, fakeDeck(w), [], ['P0', 'P8']);
-	assert.equal(r[0]!.score, 0);
-	assert.equal(r[1]!.score, 0);
-	assert.equal(r[0]!.packId, 'P8');
-	assert.ok(r[0]!.why.some((s) => s.startsWith('발동 0')));
-	assert.ok(r[1]!.why.includes('집을 기프트 없음'));
-	assert.ok(r[0]!.why.at(-1)!.includes('빈팩과 동점'), r[0]!.why.at(-1));
-});

@@ -1,22 +1,29 @@
 /**
- * 후보 순위와 근거 문장.
+ * 후보 순위와 근거 문장 — 런 층의 점수.
  *
- * **점수는 새로 세지 않는다.** 팩 점수는 화면과 같은 `rankPacksPure` 의 `score` 이고, 기프트의
- * 값 · 켜짐 · 전용도 그 함수가 낸 것을 쓴다. 여기서 더하는 셈은 기프트 하나의 합성 증분뿐이다.
+ * 값 · 전용 · 연쇄는 화면과 같은 `rankPacksPure` 가 낸 것을 쓰고, 켜짐은 런 켜짐(`fire.ts`)이다.
  *
- *   기프트 점수 = 값 × 켜짐 가중(on 1 · possible 0.5 · off 0) + 합성 증분
- *   합성 증분   = fusionOf(보유 ∪ {이 기프트}) − fusionOf(보유), 후보 수 1
+ *   기프트 점수 = 값 × 켜짐 가중(on 1 · possible 0.5 · off 0) + 합성 몫
+ *   합성 몫     = max(레시피) (도달 증분) × 결과물 점수 — 결과물 점수 = 결과물 값 × 결과물 켜짐 가중.
+ *                 기프트 점수와 같은 자다. 합(sum)이 아니라 가장 가까운 결과물 하나다
+ *   팩 점수     = 그 팩의 보상 후보 3개 중 최고 기프트 점수의 **기댓값** — 덱 키워드 무게 ×3 의
+ *                 뽑기 분포(복원 추출 근사). 꺼진 기프트는 값 0 으로 분포에 남는다
  *
- * **근거 문장이 이 파일의 산출물이다.** 사람(전문가)이 자기 판단과 견주어 읽는다 — 그래서
- * 「적합」 같은 말만 쓰지 않고 수를 붙인다(출격 몇 명 중 몇, 조건 몇/몇, 재료 몇/몇).
+ * **점수는 만들 때 한 번 1e-9 로 자른다**(동점 키 포함). 부동소수 끝자리로 순위가 갈리면
+ * 사람이 읽는 「동점」과 기계의 순서가 어긋난다. 동점은 덱 키워드 적합 → 값 → id 순으로 가르고,
+ * 차가 0.001 미만이면 「사실상 동점」이라 쓰고 무엇으로 갈랐는지 적는다.
+ *
+ * **근거 문장이 이 파일의 산출물이다.** 사람(전문가)이 자기 판단과 견주어 읽는다 — 첫 줄은 한 줄
+ * 판정(「덱 키워드 핵심」 · 「팩 풀이 사실상 같음」 …), 이어 수를 붙인 근거, 점수식은 맨 끝 괄호다.
  */
 import { judgeGiftsPure } from '@/lib/engine/v2/judge';
 import { reachOf, type Recipe } from '@/lib/engine/v2/fusion';
-import { rankPacksPure, type RankedGift, type RankedPack } from '@/lib/engine/v2/pack-rank';
-import { fitOf, fusionOf, type AxisSupply } from '@/lib/engine/v2/score';
+import { rankPacksPure, type RankedGift } from '@/lib/engine/v2/pack-rank';
+import { fitOf, valueOf, type AxisSupply } from '@/lib/engine/v2/score';
 import type { Deck } from './deck';
 import { runFireOf, type Fire, type RunFire, type RunReason } from './fire';
-import { KEYWORDS, KEYWORD_KO, RULES, type Keyword } from './rules';
+import { giftPool, giftWeight } from './offers';
+import { KEYWORDS, KEYWORD_KO, RULES, UNIVERSAL_KEYWORD_GIFTS, type Keyword } from './rules';
 import type { World } from './world';
 
 export type { Fire } from './fire';
@@ -24,8 +31,10 @@ export type { Fire } from './fire';
 export interface PackPick {
 	packId: string;
 	name: string;
-	/** `rankPacksPure` 의 `score.score` 그대로 */
+	/** 보상 후보 3개 중 최고 기프트 점수의 기댓값(1e-9 로 자름) */
 	score: number;
+	/** 기프트 표가 빈 팩(미수집) — 점수 0 이지만 「0점」이 아니라 「모름」이다 */
+	noData?: true;
 	why: string[];
 }
 
@@ -34,17 +43,21 @@ export interface GiftPick {
 	name: string;
 	/** `valueOf` — 적합 · 등급 · 전용의 저울 합(0~1) */
 	value: number;
+	/** 런 켜짐(`fire.ts`) */
 	fire: Fire;
 	keywordId: string | null;
 	/** 1~5, EX 는 null */
 	tier: number | null;
 	exclusive: boolean;
-	/** 합성 증분 */
+	/** 합성 몫 */
 	fusion: number;
-	/** 값 × 켜짐 가중 + 합성 증분 */
+	/** 값 × 켜짐 가중 + 합성 몫 */
 	score: number;
 	why: string[];
 }
+
+/** 만들 때 한 번 자른다 — 부동소수 끝자리가 순위를 가르지 않게 */
+const q = (x: number) => Math.round(x * 1e9) / 1e9;
 
 // ── 판정 ──────────────────────────────────────────────────────
 
@@ -62,11 +75,6 @@ function rankInput(world: World, deck: Deck, held: string[], packs: Array<{ id: 
 		exclusive: world.exclusive,
 		resultKeyword: world.resultKeyword,
 	});
-}
-
-/** 합성 도달 C 는 결과물의 순수 적합도만 본다 — `rankPacksPure` 와 같은 자 */
-function resultFitOf(world: World, supply: AxisSupply): Map<string, number> {
-	return new Map([...world.resultKeyword].map(([id, kw]) => [id, fitOf(kw, supply)]));
 }
 
 // ── 말 ────────────────────────────────────────────────────────
@@ -189,107 +197,121 @@ function filled(recipe: Recipe, have: ReadonlySet<string>): number {
 	return recipe.slots.filter((opts) => opts.some((m) => have.has(m))).length;
 }
 
+/** 재료 → 그것을 쓰는 레시피 */
+const recipeIndex = new WeakMap<World, Map<string, Recipe[]>>();
+function recipesUsing(world: World, giftId: string): Recipe[] {
+	let m = recipeIndex.get(world);
+	if (!m) {
+		m = new Map();
+		for (const r of world.data.recipes) {
+			for (const id of new Set(r.slots.flat())) m.set(id, [...(m.get(id) ?? []), r]);
+		}
+		recipeIndex.set(world, m);
+	}
+	return m.get(giftId) ?? [];
+}
+
 interface Progress {
 	resultId: string;
 	before: number;
 	after: number;
 	total: number;
-	fit: number;
-	/** (도달 증분) × 결과물 적합 — 점수가 보는 몫 */
+	/** 결과물 점수(값 × 켜짐 가중) */
+	result: number;
+	/** (도달 증분) × 결과물 점수 — 점수가 보는 몫 */
 	gain: number;
 }
 
-/**
- * `add` 를 더하면 재료가 늘어나는 레시피들. 결과물마다 가장 가까운 레시피 하나.
- * 정렬: 점수 몫 · 적합 · 진척 · 결과물 id.
- */
-function progressOf(world: World, held: ReadonlySet<string>, add: readonly string[], fit: Map<string, number>): Progress[] {
-	const after = new Set([...held, ...add]);
-	const best = new Map<string, Progress>();
-	for (const r of world.data.recipes) {
-		if (held.has(r.giftId)) continue;
-		const b = filled(r, held);
-		const a = filled(r, after);
-		if (a <= b) continue;
-		const f = fit.get(r.giftId) ?? 0;
-		const p: Progress = {
-			resultId: r.giftId,
-			before: b,
-			after: a,
-			total: r.slots.length,
-			fit: f,
-			gain: (reachOf(r, after) - reachOf(r, held)) * f,
-		};
-		const cur = best.get(r.giftId);
-		if (!cur || p.after / p.total > cur.after / cur.total || (p.after / p.total === cur.after / cur.total && p.gain > cur.gain)) {
-			best.set(r.giftId, p);
-		}
-	}
-	return [...best.values()].sort(
-		(x, y) => y.gain - x.gain || y.fit - x.fit || y.after / y.total - x.after / x.total || (x.resultId < y.resultId ? -1 : x.resultId > y.resultId ? 1 : 0),
-	);
-}
+const byId = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
-// ── 기프트 ────────────────────────────────────────────────────
+// ── 셈 한 벌 ──────────────────────────────────────────────────
 
 interface Scored {
 	g: RankedGift;
-	/** 런 켜짐 — 화면의 `g.fire` 가 아니라 이것을 쓴다(`fire.ts`) */
 	rf: RunFire;
 	fire: Fire;
+	value: number;
 	fusion: number;
 	score: number;
+	/** 동점 첫 키 — 덱 키워드면 그 적합, 아니면 0 */
+	deckFit: number;
+	/** 이 기프트가 나아가게 하는 레시피(몫 큰 순) */
+	progress: Progress[];
 }
 
-function scoreGifts(world: World, deck: Deck, held: string[], gifts: RankedGift[], supply: AxisSupply): Scored[] {
-	const owned = new Set(held);
-	const resultFit = resultFitOf(world, supply);
-	const base = fusionOf({ recipes: world.data.recipes, resultFit, have: owned, owned, candidates: 1 });
-	return gifts.map((g) => {
-		const fusion =
-			fusionOf({ recipes: world.data.recipes, resultFit, have: new Set([...owned, g.id]), owned, candidates: 1 }) - base;
-		const rf = runFireOf(world, deck, supply, g.id, g.keywordId);
-		return { g, rf, fire: rf.fire, fusion, score: g.value * RULES.fireWeight[rf.fire] + fusion };
-	});
-}
+/** 한 자리(덱 · 보유 · 축 공급)의 셈 — 결과물 점수를 한 번만 잰다 */
+class Scorer {
+	private readonly results = new Map<string, number>();
+	readonly owned: ReadonlySet<string>;
 
-const byScore = (a: Scored, b: Scored) =>
-	b.score - a.score || b.g.value - a.g.value || (a.g.id < b.g.id ? -1 : a.g.id > b.g.id ? 1 : 0);
+	constructor(
+		readonly world: World,
+		readonly deck: Deck,
+		held: readonly string[],
+		readonly supply: AxisSupply,
+	) {
+		this.owned = new Set(held);
+	}
 
-/** `packId` 가 null 이면 시작 기프트(어느 팩도 아니라 전용이 없다) */
-export function rankGiftOffers(world: World, deck: Deck, held: string[], packId: string | null, offered: string[]): GiftPick[] {
-	if (offered.length === 0) return [];
-	const ranked = rankInput(world, deck, held, [{ id: packId ?? '', giftIds: offered }]);
-	const supply = ranked.axisSupply;
-	const resultFit = resultFitOf(world, supply);
-	const owned = new Set(held);
-	const scored = scoreGifts(world, deck, held, ranked.packs[0]!.gifts, supply).sort(byScore);
-
-	return scored.map((s, n) => {
-		const { g } = s;
-		const why: string[] = [fitText(g.keywordId, supply, deck), tierKo(g.tier), fireText(s.rf)];
-		if (g.chainDepth !== null) why.push(`보유 기프트 연쇄 ${g.chainDepth}홉`);
-		if (g.exclusive) why.push('팩 전용');
-		const prog = progressOf(world, owned, [g.id], resultFit).slice(0, 2);
-		for (const p of prog) {
-			why.push(`${giftName(world, p.resultId)} 재료 ${p.after}/${p.total}${p.fit > 0 ? '' : '(덱 밖 결과물)'}`);
+	/** 결과물 점수 — 결과물 값 × 결과물 런 켜짐 가중. 기프트 점수와 같은 자다 */
+	resultScore(id: string): number {
+		let v = this.results.get(id);
+		if (v === undefined) {
+			const keywordId = this.world.resultKeyword.get(id) ?? null;
+			const value = valueOf({ keywordId, tier: this.world.resultTier.get(id) ?? null, exclusive: false }, this.supply);
+			const rf = runFireOf(this.world, this.deck, this.supply, id, keywordId);
+			v = q(value * RULES.fireWeight[rf.fire]);
+			this.results.set(id, v);
 		}
-		why.push(`점수 ${f2(g.value)}×${RULES.fireWeight[s.fire]}${s.fusion > 0 ? ` + 합성 ${f2(s.fusion)}` : ''} = ${f2(s.score)}`);
-		why.push(margin(n, scored.map((x) => ({ name: giftName(world, x.g.id), score: x.score })), '값 · id 순'));
-		return {
-			giftId: g.id,
-			name: giftName(world, g.id),
-			value: g.value,
-			fire: s.fire,
-			keywordId: g.keywordId,
-			tier: g.tier,
-			exclusive: g.exclusive,
-			fusion: s.fusion,
-			score: s.score,
-			why,
-		};
-	});
+		return v;
+	}
+
+	/** `add` 를 더하면 나아가는 레시피 — 결과물마다 몫이 가장 큰 레시피 하나, 몫 · 진척 · id 순 */
+	progressOf(add: readonly string[]): Progress[] {
+		const after = new Set([...this.owned, ...add]);
+		const best = new Map<string, Progress>();
+		const recipes = new Set(add.flatMap((id) => recipesUsing(this.world, id)));
+		for (const r of recipes) {
+			if (this.owned.has(r.giftId)) continue;
+			const b = filled(r, this.owned);
+			const a = filled(r, after);
+			if (a <= b) continue;
+			const result = this.resultScore(r.giftId);
+			const p: Progress = {
+				resultId: r.giftId,
+				before: b,
+				after: a,
+				total: r.slots.length,
+				result,
+				gain: q((reachOf(r, after) - reachOf(r, this.owned)) * result),
+			};
+			const cur = best.get(r.giftId);
+			if (!cur || p.gain > cur.gain || (p.gain === cur.gain && p.after / p.total > cur.after / cur.total)) {
+				best.set(r.giftId, p);
+			}
+		}
+		return [...best.values()].sort(
+			(x, y) => y.gain - x.gain || y.after / y.total - x.after / x.total || byId(x.resultId, y.resultId),
+		);
+	}
+
+	score(g: RankedGift): Scored {
+		const rf = runFireOf(this.world, this.deck, this.supply, g.id, g.keywordId);
+		const value = q(g.value);
+		const progress = this.progressOf([g.id]);
+		// 합성 몫은 합이 아니라 가장 큰 하나 — 재료 하나가 레시피 여럿에 걸려도 값이 부풀지 않는다
+		const fusion = progress[0]?.gain ?? 0;
+		const k = g.keywordId?.toUpperCase() ?? '';
+		const deckFit = (this.deck.keywords as readonly string[]).includes(k) ? q(fitOf(k, this.supply)) : 0;
+		return { g, rf, fire: rf.fire, value, fusion, score: q(value * RULES.fireWeight[rf.fire] + fusion), deckFit, progress };
+	}
 }
+
+/** 점수 → 덱 키워드 적합 → 값 → id */
+const byScore = (a: Scored, b: Scored) =>
+	b.score - a.score || b.deckFit - a.deckFit || b.value - a.value || byId(a.g.id, b.g.id);
+
+// ── 차 ────────────────────────────────────────────────────────
 
 /** 받침이 있으면 「과」, 없으면 「와」. 끝 글자가 한글도 숫자도 아니면 「와」 */
 function wa(word: string): string {
@@ -301,80 +323,223 @@ function wa(word: string): string {
 	return '와';
 }
 
+/** 받침이 있으면(ㄹ 받침 빼고) 「으로」, 없으면 「로」 */
+function ro(word: string): string {
+	const code = (word.trim().at(-1) ?? '').charCodeAt(0);
+	if (code >= 0xac00 && code <= 0xd7a3) {
+		const jong = (code - 0xac00) % 28;
+		return jong === 0 || jong === 8 ? '로' : '으로';
+	}
+	return '로';
+}
+
+/** 차가 이보다 작으면 「사실상 동점」 */
+const TIE = 0.001;
+
+interface Ranked {
+	name: string;
+	score: number;
+	/** 동점 키 — 앞에서부터 본다. `[라벨, 값]`, 값이 큰 쪽이 앞선다(id 는 작은 쪽) */
+	keys: Array<[string, number | string]>;
+}
+
+/** 두 항목을 처음 가른 키의 라벨 */
+function decider(a: Ranked, b: Ranked): string {
+	for (let i = 0; i < a.keys.length; i++) {
+		const [label, x] = a.keys[i]!;
+		if (x !== b.keys[i]?.[1]) return label;
+	}
+	return 'id 순';
+}
+
 /**
- * 1위는 2위와의 차, 나머지는 1위와의 차. 소수 둘째 자리로 안 갈리면 셋째 자리까지.
- * 점수가 같으면 무엇으로 갈랐는지(`tie`)를 적는다.
+ * 1위는 2위와의 차, 나머지는 1위와의 차. 0.001 미만이면 「사실상 동점」과 가른 키,
+ * 소수 둘째 자리로 안 갈리면 셋째 자리까지.
  */
-function margin(n: number, list: Array<{ name: string; score: number }>, tie: string): string {
+function margin(n: number, list: Ranked[]): string {
 	if (list.length === 1) return '후보 하나';
-	const gap = (d: number) => (d < 0.005 ? d.toFixed(3) : f2(d));
+	const me = list[n]!;
 	const other = n === 0 ? list[1]! : list[0]!;
-	const d = Math.abs(list[0]!.score - (n === 0 ? list[1]! : list[n]!).score);
 	const rank = n === 0 ? '2위' : '1위';
-	if (d === 0) return `${rank} ${other.name}${wa(other.name)} 동점 — ${tie}`;
-	return `${rank} ${other.name}보다 ${n === 0 ? '+' : '−'}${gap(d)}`;
+	const d = Math.abs(me.score - other.score);
+	if (d < TIE) {
+		const key = n === 0 ? decider(me, other) : decider(other, me);
+		return `${rank} ${other.name}${wa(other.name)} 사실상 동점 — ${key}${ro(key)} 갈림`;
+	}
+	return `${rank} ${other.name}보다 ${n === 0 ? '+' : '−'}${d < 0.005 ? d.toFixed(3) : f2(d)}`;
+}
+
+// ── 기프트 ────────────────────────────────────────────────────
+
+function giftHeadline(s: Scored, n: number, all: Scored[], deck: Deck, world: World): string {
+	if (s.g.id in UNIVERSAL_KEYWORD_GIFTS) return '보유자 한정 아닌 키워드 기프트 — 덱과 무관하게 쓰인다';
+	if (s.fire === 'off') return s.fusion > 0 ? `꺼짐 — 합성 재료로만 값(${giftName(world, s.progress[0]!.resultId)})` : '꺼짐 — 이 편성에서 안 켜짐';
+	const top = s.progress[0];
+	if (top && s.fusion > s.value * RULES.fireWeight[s.fire]) {
+		return `합성 재료 — ${giftName(world, top.resultId)} ${top.after}/${top.total}${top.after === top.total ? ' 완성' : ''}`;
+	}
+	if (s.deckFit > 0 || deck.keywords.some((k) => s.g.keywordId?.toUpperCase() === k)) return '덱 키워드 핵심';
+	const own = all.filter((x) => x.deckFit > 0 || deck.keywords.some((k) => x.g.keywordId?.toUpperCase() === k));
+	if (own.length === 0) return '후보에 덱 키워드 없음 — 등급으로 차선';
+	if (n === 0) {
+		const d = own[0]!;
+		const why = d.fire !== 'on' ? `그쪽이 ${FIRE_KO[d.fire]}` : s.fusion > 0 ? '합성 몫 때문' : '등급 때문';
+		return `덱 키워드 후보 ${giftName(world, d.g.id)}보다 앞섬 — ${why}`;
+	}
+	return '덱 키워드 아님';
+}
+
+/** `packId` 가 null 이면 시작 기프트(어느 팩도 아니라 전용이 없다) */
+export function rankGiftOffers(world: World, deck: Deck, held: string[], packId: string | null, offered: string[]): GiftPick[] {
+	if (offered.length === 0) return [];
+	const ranked = rankInput(world, deck, held, [{ id: packId ?? '', giftIds: offered }]);
+	const supply = ranked.axisSupply;
+	const scorer = new Scorer(world, deck, held, supply);
+	const scored = ranked.packs[0]!.gifts.map((g) => scorer.score(g)).sort(byScore);
+	const list: Ranked[] = scored.map((x) => ({
+		name: giftName(world, x.g.id),
+		score: x.score,
+		keys: [['덱 키워드 적합', x.deckFit], ['값', x.value], ['id 순', x.g.id]],
+	}));
+
+	return scored.map((s, n) => {
+		const { g } = s;
+		const why: string[] = [giftHeadline(s, n, scored, deck, world), fitText(g.keywordId, supply, deck), tierKo(g.tier), fireText(s.rf)];
+		if (g.chainDepth !== null) why.push(`보유 기프트 연쇄 ${g.chainDepth}홉`);
+		if (g.exclusive) why.push('팩 전용');
+		for (const p of s.progress.slice(0, 2)) {
+			const done = p.after === p.total ? ' — 집으면 바로 합성' : '';
+			why.push(`${giftName(world, p.resultId)} 재료 ${p.after}/${p.total}${p.result > 0 ? '' : '(덱에서 안 쓰는 결과물)'}${done}`);
+		}
+		why.push(margin(n, list));
+		why.push(`(점수 ${f2(s.value)}×${RULES.fireWeight[s.fire]}${s.fusion > 0 ? ` + 합성 ${f2(s.fusion)}` : ''} = ${f2(s.score)})`);
+		return {
+			giftId: g.id,
+			name: giftName(world, g.id),
+			value: s.value,
+			fire: s.fire,
+			keywordId: g.keywordId,
+			tier: g.tier,
+			exclusive: g.exclusive,
+			fusion: s.fusion,
+			score: s.score,
+			why,
+		};
+	});
 }
 
 // ── 팩 ───────────────────────────────────────────────────────
 
+/**
+ * 뽑기 `k` 번의 최댓값 기댓값 — 복원 추출 근사. 점수 오름차순으로 누적 확률 C 를 쌓으면
+ * P(최댓값 = s_i) = C_i^k − C_{i−1}^k.
+ */
+export function expectedBest(items: ReadonlyArray<{ score: number; weight: number }>, k: number): number {
+	const total = items.reduce((s, x) => s + x.weight, 0);
+	if (!(total > 0)) return 0;
+	const sorted = [...items].sort((a, b) => a.score - b.score);
+	let c = 0;
+	let e = 0;
+	for (const x of sorted) {
+		const next = c + x.weight / total;
+		e += x.score * (next ** k - c ** k);
+		c = next;
+	}
+	return e;
+}
+
+/** 팩 점수가 이만큼 안 갈리면 「팩 풀이 사실상 같음」 */
+const SAME_POOL = 0.01;
+
 export function rankPackOffers(world: World, deck: Deck, held: string[], offered: string[]): PackPick[] {
 	if (offered.length === 0) return [];
-	const ranked = rankInput(
-		world,
-		deck,
-		held,
-		offered.map((id) => ({ id, giftIds: world.packGifts.get(id) ?? [] })),
-	);
-	const supply = ranked.axisSupply;
-	const resultFit = resultFitOf(world, supply);
 	const owned = new Set(held);
-	// 집을 수 있는 것 — 보유 · 합성 결과물은 후보 밖이다
-	const poolOf = (p: RankedPack) => p.gifts.filter((g) => !g.owned && !world.fusionResults.has(g.id));
-	/**
-	 * 점수는 `rankPacksPure` 그대로다. **동점만 여기서 가른다** — 발동(`live`)이 0 이면 점수가
-	 * 0 이 되어(후보 기프트에 살아 있는 조건이 없을 때) 기프트가 아예 없는 팩과 비긴다.
-	 * id 순으로 두면 엔진이 빈 팩을 고른다(실측 시드 2 화상 6층). 값+합성 → 집을 기프트 수 → id.
-	 */
-	const packs = [...ranked.packs].sort(
-		(a, b) =>
-			b.score.score - a.score.score ||
-			b.score.fit + b.score.fusion - (a.score.fit + a.score.fusion) ||
-			poolOf(b).length - poolOf(a).length ||
-			(a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
-	);
-	const list = packs.map((p) => ({ name: world.packNames.get(p.id) ?? p.id, score: p.score.score }));
+	// 집을 수 있는 것 — 후보 뽑기(`offerGifts`)와 같은 풀이다
+	const pools = new Map(offered.map((id) => [id, giftPool(world, id, owned)]));
+	const ranked = rankInput(world, deck, held, offered.map((id) => ({ id, giftIds: pools.get(id)! })));
+	const supply = ranked.axisSupply;
+	const scorer = new Scorer(world, deck, held, supply);
+	const k = RULES.giftOffers;
 
-	return packs.map((p, n) => {
-		const pool = poolOf(p);
+	const rows = offered.map((id) => {
+		const gifts = ranked.packs.find((p) => p.id === id)!.gifts.map((g) => scorer.score(g)).sort(byScore);
+		const weights = gifts.map((s) => giftWeight(world, deck.keywords, s.g.id));
+		const total = weights.reduce((a, b) => a + b, 0);
+		const own = gifts.filter((s) => deck.keywords.some((kw) => s.g.keywordId?.toUpperCase() === kw));
+		// 한 번 뽑을 때 덱 키워드가 나올 확률(무게 반영)
+		const share = total > 0 ? q((own.length * RULES.keywordWeight) / total) : 0;
+		const mean = gifts.length > 0 ? q(gifts.reduce((a, s) => a + s.value, 0) / gifts.length) : 0;
+		const score = q(expectedBest(gifts.map((s, n) => ({ score: s.score, weight: weights[n]! })), k));
+		const noData = (world.packGifts.get(id)?.length ?? 0) === 0;
+		return { id, name: world.packNames.get(id) ?? id, gifts, own, share, mean, score, noData };
+	});
+	// 점수 → 덱 키워드 비율 → 평균 값 → 집을 기프트 수 → id. 데이터 없는 팩은 점수 0 · 키 0 이라 뒤로 간다
+	rows.sort(
+		(a, b) =>
+			b.score - a.score || b.share - a.share || b.mean - a.mean || b.gifts.length - a.gifts.length || byId(a.id, b.id),
+	);
+	const list: Ranked[] = rows.map((r) => ({
+		name: r.name,
+		score: r.score,
+		keys: [['덱 키워드 비율', r.share], ['평균 값', r.mean], ['기프트 수', r.gifts.length], ['id 순', r.id]],
+	}));
+	const top = rows[0]!.score;
+
+	return rows.map((r, n) => {
 		const why: string[] = [];
-		if (pool.length === 0) {
-			why.push('집을 기프트 없음');
-		} else {
-			const counts = deck.keywords.map((k) => ({ k, c: pool.filter((g) => g.keywordId?.toUpperCase() === k).length }));
-			why.push(
-				counts.length === 1
-					? `${KEYWORD_KO[counts[0]!.k]} 기프트 ${counts[0]!.c}/${pool.length}`
-					: `${counts.map(({ k, c }) => `${KEYWORD_KO[k]} ${c}`).join(' · ')} / 기프트 ${pool.length}`,
-			);
-			const top = scoreGifts(world, deck, held, pool, supply).sort(byScore).slice(0, 2);
-			why.push(
-				`상위: ${top
-					.map(({ g, fire }) => `${giftName(world, g.id)}(${keywordKo(g.keywordId)}·${tierKo(g.tier)}·${FIRE_KO[fire]})`)
-					.join(', ')}`,
-			);
-			const off = pool.filter((g) => g.fire === 'off').length;
-			if (off > 0) why.push(`꺼짐 ${off}/${pool.length}`);
-			const excl = pool.filter((g) => g.exclusive).length;
-			if (excl > 0) why.push(`전용 ${excl}`);
-			const prog = progressOf(world, owned, pool.map((g) => g.id), resultFit).filter((x) => x.fit > 0).slice(0, 2);
-			for (const x of prog) {
-				why.push(`합성 재료 +${x.after - x.before}(${giftName(world, x.resultId)} ${x.before}/${x.total}→${x.after}/${x.total})`);
-			}
+		if (r.noData) {
+			why.push('기프트 데이터 없음(미수집)');
+			why.push(margin(n, list));
+			why.push('(점수 0 — 이 팩의 기프트 표가 비었다. 0점이 아니라 모름이다)');
+			return { packId: r.id, name: r.name, score: r.score, noData: true as const, why };
 		}
-		const s = p.score;
-		if (pool.length > 0 && s.live === 0) why.push('발동 0 — 후보 기프트에 살아 있는 발동 조건이 없다');
-		why.push(`점수 (값 ${f2(s.fit)} + 합성 ${f2(s.fusion)}) × 발동 ${f2(s.live)} = ${f2(s.score)}`);
-		why.push(margin(n, list, '값+합성 · 기프트 수 · id 순'));
-		return { packId: p.id, name: world.packNames.get(p.id) ?? p.id, score: s.score, why };
+		if (r.gifts.length === 0) {
+			why.push('집을 기프트 없음 — 전부 보유 · 합성 결과물');
+			why.push(margin(n, list));
+			return { packId: r.id, name: r.name, score: r.score, why };
+		}
+		// 첫 줄 — 한 줄 판정
+		const close = rows.length > 1 && (n === 0 ? top - rows[1]!.score : top - r.score) < SAME_POOL;
+		const best = r.gifts[0]!;
+		if (close) why.push('팩 풀이 사실상 같음');
+		else if (r.own.length === 0) why.push('덱 키워드 기프트 없음 — 등급으로 차선');
+		else if (best.progress[0] && best.fusion > best.value * RULES.fireWeight[best.fire]) {
+			why.push(`합성 재료(${giftName(world, best.progress[0].resultId)}) 때문에`);
+		} else {
+			// 덱 키워드 중 이 팩에 가장 많은 것
+			const kw = [...deck.keywords].sort(
+				(a, b) =>
+					r.own.filter((s) => s.g.keywordId?.toUpperCase() === b).length -
+					r.own.filter((s) => s.g.keywordId?.toUpperCase() === a).length,
+			)[0]!;
+			why.push(`${KEYWORD_KO[kw]}(인격 ${Math.round(fitOf(kw, supply) * supply.fieldSize)}/${supply.fieldSize}) 기프트 때문에`);
+		}
+		const counts = deck.keywords.map((kw) => ({ kw, c: r.own.filter((s) => s.g.keywordId?.toUpperCase() === kw).length }));
+		why.push(
+			`${
+				counts.length === 1
+					? `${KEYWORD_KO[counts[0]!.kw]} 기프트 ${counts[0]!.c}/${r.gifts.length}`
+					: `${counts.map(({ kw, c }) => `${KEYWORD_KO[kw]} ${c}`).join(' · ')} / 기프트 ${r.gifts.length}`
+			} · 기대 최고 ${f2(r.score)}`,
+		);
+		// 후보 3개에 덱 키워드가 하나라도 낄 확률(복원 근사)
+		why.push(`보상 후보에 덱 키워드가 낄 확률 ${Math.round((1 - (1 - r.share) ** k) * 100)}%`);
+		why.push(
+			`상위: ${r.gifts
+				.slice(0, 2)
+				.map((s) => `${giftName(world, s.g.id)}(${keywordKo(s.g.keywordId)}·${tierKo(s.g.tier)}·${FIRE_KO[s.fire]} ${f2(s.score)})`)
+				.join(', ')}`,
+		);
+		const off = r.gifts.filter((s) => s.fire === 'off').length;
+		if (off > 0) why.push(`꺼짐 ${off}/${r.gifts.length}`);
+		const excl = r.gifts.filter((s) => s.g.exclusive).length;
+		if (excl > 0) why.push(`전용 ${excl}`);
+		const prog = scorer.progressOf(r.gifts.map((s) => s.g.id)).filter((x) => x.result > 0).slice(0, 2);
+		for (const x of prog) {
+			why.push(`합성 재료 +${x.after - x.before}(${giftName(world, x.resultId)} ${x.before}/${x.total}→${x.after}/${x.total})`);
+		}
+		why.push(margin(n, list));
+		why.push(`(점수 = 보상 후보 ${k}개 중 최고 기프트 점수의 기댓값 · 덱 키워드 무게 ×${RULES.keywordWeight})`);
+		return { packId: r.id, name: r.name, score: r.score, why };
 	});
 }
