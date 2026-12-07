@@ -43,4 +43,6 @@ export const RULES = {
 	dualEach: 3,
 	/** 듀얼 게이트: 합집합 최소(양쪽 부여 인격은 양쪽에 센다) */
 	dualUnion: 5,
+	/** 기프트 점수의 켜짐 가중 — 값 × 가중 + 합성 증분 */
+	fireWeight: { on: 1, possible: 0.5, off: 0 },
 } as const;

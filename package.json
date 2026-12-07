@@ -15,6 +15,7 @@
     "start": "next start",
     "typecheck": "tsc --noEmit -p tsconfig.pipeline.json && tsc --noEmit -p tsconfig.json",
     "sim:strength": "tsx scripts/run/export-strength.ts",
+    "sim:run": "tsx scripts/run/sim.ts",
     "test": "tsx --test --test-concurrency=4 \"lib/**/*.test.ts\" \"src/**/*.test.ts\" \"scripts/rank/*.test.ts\"",
     "fetch": "tsx src/fetch.ts",
     "assets": "tsx src/assets.ts",

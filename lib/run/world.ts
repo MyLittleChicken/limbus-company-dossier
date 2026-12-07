@@ -33,6 +33,8 @@ export interface World {
 	/** 합성 결과물 기프트 id — 팩에서 못 집는다 */
 	fusionResults: Set<string>;
 	resultKeyword: Map<string, string | null>;
+	/** 합성 결과물 id → 이름. 결과물은 팩 밖에 있을 수 있어 `gifts` 에 없다 */
+	resultNames: Map<string, string>;
 	identities: IdentityInfo[];
 }
 
@@ -106,10 +108,11 @@ export async function loadWorld(): Promise<World> {
 	const fusionResults = new Set(data.recipes.map((r) => r.giftId));
 	const resultRows = await canonical.gift.findMany({
 		where: { id: { in: [...fusionResults] } },
-		select: { id: true, keywordId: true },
+		select: { id: true, keywordId: true, stages: { where: { level: 0 }, include: { texts: true } } },
 		orderBy: { id: 'asc' },
 	});
 	const resultKeyword = new Map(resultRows.map((g) => [g.id, g.keywordId] as const));
+	const resultNames = new Map(resultRows.map((g) => [g.id, pickKo(g.stages[0]?.texts ?? [])?.name ?? g.id] as const));
 
 	const identityRows = await canonical.identity.findMany({
 		orderBy: { id: 'asc' },
@@ -139,5 +142,5 @@ export async function loadWorld(): Promise<World> {
 		};
 	});
 
-	return { data, floors, floorPacks, packGifts, gifts, packNames, exclusive, fusionResults, resultKeyword, identities };
+	return { data, floors, floorPacks, packGifts, gifts, packNames, exclusive, fusionResults, resultKeyword, resultNames, identities };
 }

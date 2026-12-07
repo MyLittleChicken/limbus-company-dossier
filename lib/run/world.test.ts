@@ -30,6 +30,7 @@ test('세계: 키워드별 부여 인격 수가 실측과 같다', DB, () => {
 
 test('세계: 합성 결과물 · 이름 · 결정성', DB, () => {
 	assert.ok(world!.fusionResults.size > 0);
+	for (const id of world!.fusionResults) assert.ok(world!.resultNames.get(id), `결과물 ${id} 이름`);
 	assert.ok(world!.identities.every((i) => i.name.length > 0));
 	assert.ok(world!.identities.some((i) => /^「.+ .+」$/.test(i.name)));
 });
@@ -53,6 +54,7 @@ test('세계: 두 번 적재하면 같은 구조다', DB, async () => {
 			exclusive: [...w.exclusive].sort(),
 			fusionResults: [...w.fusionResults].sort(),
 			resultKeyword: [...w.resultKeyword],
+			resultNames: [...w.resultNames],
 			identities: w.identities,
 			recipes: w.data.recipes,
 		});
