@@ -2,7 +2,7 @@
  * 키워드 덱 생성 — 단일 7 · 듀얼 21.
  *
  * 12 슬롯 = 서로 다른 수감자 12. 출격 7 은 게이트를 만족하는 조합 중 체급 합 최대,
- * 대기 5 는 남은 수감자의 최고 체급 순. 동점은 identityId 오름차순. 결정적이다.
+ * 대기 5 는 남은 수감자 중 덱 키워드 부여 수감자 먼저(체급순), 그다음 범용(체급순). 동점은 identityId 오름차순. 결정적이다.
  */
 import type { Squad } from '@/lib/engine/v2/types';
 import { KEYWORDS, KEYWORD_KO, RULES, type Keyword } from './rules';
@@ -137,12 +137,23 @@ export function buildDeck(world: World, keywordsIn: Keyword[]): DeckResult {
 	const deployed = [...best.picks].sort(
 		(a, b) => Number(grantsOf(b).length > 0) - Number(grantsOf(a).length > 0) || better(a, b),
 	);
+	/**
+	 * 대기 5 — **덱 키워드 부여 수감자가 먼저**(그 수감자의 부여 인격 중 체급 최고), 체급순.
+	 * 모자라면 범용(그 수감자의 체급 최고)으로 채운다. 대기도 편성 분모(`roster`)에 들고,
+	 * 출격이 빠질 때 들어오는 자리라 덱 키워드를 잇는 쪽이 낫다.
+	 */
 	const used = new Set(deployed.map((i) => i.sinnerId));
-	const backup = sinners
-		.filter((s) => !used.has(s))
-		.map((s) => bySinner.get(s)![0]!) // 후보는 이미 체급순
-		.sort(better)
-		.slice(0, RULES.backupSize);
+	const rest = sinners.filter((s) => !used.has(s));
+	const keyed = rest
+		.map((s) => bySinner.get(s)!.find((i) => grantsOf(i).length > 0)) // 후보는 이미 체급순
+		.filter((i): i is IdentityInfo => i !== undefined)
+		.sort(better);
+	const keyedSinners = new Set(keyed.map((i) => i.sinnerId));
+	const generic = rest
+		.filter((s) => !keyedSinners.has(s))
+		.map((s) => bySinner.get(s)![0]!)
+		.sort(better);
+	const backup = [...keyed, ...generic].slice(0, RULES.backupSize);
 	if (backup.length < RULES.backupSize) return fail('대기 수감자가 모자라다');
 
 	const note = (i: IdentityInfo, role: DeckSlot['role']): string => {
@@ -152,7 +163,9 @@ export function buildDeck(world: World, keywordsIn: Keyword[]): DeckResult {
 				? `${g.map((k) => KEYWORD_KO[k]).join('/')} 부여 · 체급 ${i.strength} · 게이트 자리`
 				: role === 'free'
 					? `자유 슬롯 · 체급 ${i.strength}(범용)`
-					: `대기 · 체급 ${i.strength}`;
+					: g.length > 0
+						? `${g.map((k) => KEYWORD_KO[k]).join('/')} 부여 · 대기 · 체급 ${i.strength}`
+						: `대기 · 체급 ${i.strength}`;
 		return i.strengthMeasured ? head : `${head} · 체급 미측정(중앙값)`;
 	};
 	const slots: DeckSlot[] = [

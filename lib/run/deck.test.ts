@@ -67,6 +67,23 @@ test('덱: 고정 세계 — 체급 합 최대 · 동점 id 오름차순 · 노�
 	assert.equal(r.label, '「진동」');
 });
 
+test('덱: 대기 5 — 덱 키워드 부여 수감자 먼저(체급순), 그다음 범용', () => {
+	// 수감자 1–5: 진동 부여(체급 60–64) · 6–12: 범용(체급 90)과 부여(체급 20) 둘씩
+	const ids: IdentityInfo[] = [];
+	for (let s = 1; s <= 5; s++) ids.push(ident(`V${s}`, s, ['VIBRATION'], 60 + s));
+	for (let s = 6; s <= 12; s++) {
+		ids.push(ident(`G${String(s).padStart(2, '0')}`, s, [], 90));
+		if (s >= 11) ids.push(ident(`K${s}`, s, ['VIBRATION'], 20 + s));
+	}
+	const r = buildDeck(fakeWorld(ids), ['VIBRATION']) as Deck;
+	const backup = r.slots.slice(RULES.fieldSize);
+	// 출격 — 부여 V1–V5 + 범용 2(G06 · G07). 남은 수감자 8–12 중 11 · 12 는 부여 인격이 있다
+	assert.deepEqual(backup.map((s) => s.identityId), ['K12', 'K11', 'G08', 'G09', 'G10']);
+	assert.deepEqual(backup[0]!.grants, ['VIBRATION']);
+	assert.ok(backup[0]!.note.includes('진동 부여'), backup[0]!.note);
+	assert.deepEqual(backup[2]!.grants, []);
+});
+
 test('덱: 전 사양 구조 불변식 (실 DB)', DB, () => {
 	for (const spec of allDeckSpecs()) {
 		const r = buildDeck(world!, spec);
