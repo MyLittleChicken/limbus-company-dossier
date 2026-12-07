@@ -33,3 +33,28 @@ test('세계: 합성 결과물 · 이름 · 결정성', DB, () => {
 	assert.ok(world!.identities.every((i) => i.name.length > 0));
 	assert.ok(world!.identities.some((i) => /^「.+ .+」$/.test(i.name)));
 });
+
+test('세계: 인격 tag 는 KEYWORDS 순이다', DB, () => {
+	for (const i of world!.identities) {
+		const idx = i.tag.map((k) => KEYWORDS.indexOf(k));
+		assert.deepEqual(idx, [...idx].sort((a, b) => a - b), i.id);
+	}
+});
+
+test('세계: 두 번 적재하면 같은 구조다', DB, async () => {
+	const again = await loadWorld();
+	const dump = (w: NonNullable<typeof world>) =>
+		JSON.stringify({
+			floors: w.floors,
+			floorPacks: [...w.floorPacks],
+			packGifts: [...w.packGifts],
+			gifts: [...w.gifts],
+			packNames: [...w.packNames],
+			exclusive: [...w.exclusive].sort(),
+			fusionResults: [...w.fusionResults].sort(),
+			resultKeyword: [...w.resultKeyword],
+			identities: w.identities,
+			recipes: w.data.recipes,
+		});
+	assert.equal(dump(again), dump(world!));
+});

@@ -125,7 +125,9 @@ export async function loadWorld(): Promise<World> {
 		const tag = (axes.get(r.id)?.tag ?? [])
 			.filter((v) => v.startsWith('axis:'))
 			.map((v) => v.slice('axis:'.length))
-			.filter((v): v is Keyword => keywordSet.has(v));
+			.filter((v): v is Keyword => keywordSet.has(v))
+			// 축 표의 순서에 기대지 않는다 — KEYWORDS 순으로 맞춘다
+			.sort((a, b) => KEYWORDS.indexOf(a) - KEYWORDS.indexOf(b));
 		const own = STRENGTH[r.id];
 		return {
 			id: r.id,
