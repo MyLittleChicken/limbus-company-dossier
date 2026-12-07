@@ -1,0 +1,141 @@
+/* B 플레이(/lab/play) 전용. 색 · 선 · 글꼴은 사이트 토큰만 쓴다 — 새 규칙을 세우지 않는다. */
+.root select {
+	background: var(--surface-1);
+	border: 1px solid var(--line);
+	color: var(--ink);
+	padding: var(--sp-3) var(--sp-4);
+	font: inherit;
+	font-size: var(--fs-sm);
+}
+.field {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--gap-sm);
+	font-size: var(--fs-sm);
+	color: var(--ink-muted);
+}
+.spacer {
+	flex: 1;
+}
+.error {
+	color: var(--alert);
+	font-size: var(--fs-sm);
+}
+.cards {
+	display: grid;
+	grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+	gap: 16px;
+}
+.packCard {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	background: var(--surface-1);
+	border: 1px solid var(--line);
+}
+.packCard > button {
+	margin-top: auto;
+}
+.giftCard {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	text-align: left;
+	background: var(--surface-1);
+	border: 1px solid var(--line);
+	color: var(--ink);
+	cursor: pointer;
+	font: inherit;
+}
+.giftCard:hover {
+	border-color: var(--line-strong);
+}
+.giftCard[aria-pressed='true'] {
+	border-color: var(--line-active);
+	box-shadow: 0 0 0 1px var(--accent);
+}
+.pool summary {
+	cursor: pointer;
+	font-size: var(--fs-sm);
+	color: var(--ink-dim);
+}
+.pool ul {
+	list-style: none;
+	margin: 8px 0 0;
+	padding: 0;
+	display: grid;
+	gap: 4px;
+	font-size: var(--fs-sm);
+}
+.pool li[data-off] {
+	color: var(--ink-faint);
+}
+.note {
+	display: grid;
+	gap: 6px;
+	margin-top: 20px;
+	font-size: var(--fs-sm);
+	color: var(--ink-muted);
+}
+.actions {
+	display: flex;
+	justify-content: space-between;
+	gap: 12px;
+	margin-top: 16px;
+}
+.held,
+.slots {
+	margin: 0;
+	padding-left: 1.6em;
+	display: grid;
+	gap: 6px;
+	font-size: var(--fs-sm);
+}
+.slots li {
+	display: grid;
+}
+.slots li[data-backup] {
+	color: var(--ink-muted);
+}
+.tableWrap {
+	overflow-x: auto;
+}
+.table {
+	width: 100%;
+	border-collapse: collapse;
+	font-size: var(--fs-sm);
+}
+.table th,
+.table td {
+	text-align: left;
+	vertical-align: top;
+	padding: 8px 10px;
+	border-bottom: 1px solid var(--line-faint);
+}
+.table th {
+	color: var(--ink-muted);
+	font-weight: var(--fw-medium);
+	border-bottom-color: var(--line);
+	white-space: nowrap;
+}
+.table td:first-child {
+	font-variant-numeric: tabular-nums;
+}
+.why {
+	margin: 4px 0 0;
+	padding-left: 1.2em;
+	color: var(--ink-dim);
+	font-size: var(--fs-xs);
+}
+.reason {
+	margin-top: 4px;
+	color: var(--ink-dim);
+}
+.hit {
+	color: var(--ink-gold);
+	font-weight: var(--fw-medium);
+}
+.miss {
+	color: var(--alert);
+	font-weight: var(--fw-medium);
+}
