@@ -10,13 +10,11 @@
  * **근거 문장이 이 파일의 산출물이다.** 사람(전문가)이 자기 판단과 견주어 읽는다 — 그래서
  * 「적합」 같은 말만 쓰지 않고 수를 붙인다(출격 몇 명 중 몇, 조건 몇/몇, 재료 몇/몇).
  */
-import { evaluateGifts } from '@/lib/engine/v2/evaluate';
-import { chain } from '@/lib/engine/v2/chain';
+import { judgeGiftsPure } from '@/lib/engine/v2/judge';
 import { reachOf, type Recipe } from '@/lib/engine/v2/fusion';
-import type { EngineData } from '@/lib/engine/v2/load';
 import { rankPacksPure, type RankedGift, type RankedPack } from '@/lib/engine/v2/pack-rank';
 import { fitOf, fusionOf, type AxisSupply } from '@/lib/engine/v2/score';
-import type { GiftVerdict, Reason, Squad } from '@/lib/engine/v2/types';
+import type { GiftVerdict, Reason } from '@/lib/engine/v2/types';
 import type { Deck } from './deck';
 import { KEYWORDS, KEYWORD_KO, RULES, type Keyword } from './rules';
 import type { World } from './world';
@@ -50,37 +48,7 @@ export interface GiftPick {
 
 // ── 판정 ──────────────────────────────────────────────────────
 
-/**
- * 기프트 판정 묶음 — `lib/queries/canonical/recommend.ts` `judgeGifts` 와 같은 두 셈.
- *
- * 그 함수는 DB 클라이언트 모듈을 끌어오므로 순수 런 로직에서 부르지 않고, 안의 순수 호출
- * 둘(`evaluateGifts` · `chain`)만 그대로 옮긴다. 그 밖의 것은 따라 하지 않는다.
- * 보유가 층마다 바뀌므로 매번 다시 센다(연쇄가 보유에 달렸다).
- */
-export function judgeGiftsPure(
-	data: EngineData,
-	squad: Squad,
-	heldGiftIds: string[],
-): { verdicts: Map<string, GiftVerdict>; chainDepth: Map<string, number> } {
-	const verdicts = evaluateGifts({
-		squad,
-		abilities: data.abilities,
-		abilityConds: data.abilityConds,
-		supply: data.supply,
-	});
-	const links = chain({
-		heldGiftIds,
-		giftEffects: data.giftEffects,
-		effectRefs: data.effectRefs,
-		giftRefs: data.giftRefs,
-		verdicts,
-	});
-	return {
-		verdicts: new Map(verdicts.map((v) => [v.giftId, v])),
-		chainDepth: new Map(links.map((l) => [l.giftId, l.depth])),
-	};
-}
-
+/** 판정 묶음은 엔진 한 곳(`lib/engine/v2/judge.ts`)이다 — 화면 · MCP 와 같은 함수다 */
 function rankInput(world: World, deck: Deck, held: string[], packs: Array<{ id: string; giftIds: string[] }>) {
 	const { verdicts, chainDepth } = judgeGiftsPure(world.data, deck.squad, held);
 	return rankPacksPure({

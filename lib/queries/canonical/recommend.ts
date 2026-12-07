@@ -3,8 +3,7 @@ import type { $Enums } from '@/src/v2/generated/client';
 import { canonical } from '@/lib/db-canonical';
 import { giftIcon, identityImage, packIcon } from '@/lib/assets';
 import { loadEngineData, type EngineData } from '@/lib/engine/v2/load';
-import { evaluateGifts } from '@/lib/engine/v2/evaluate';
-import { chain } from '@/lib/engine/v2/chain';
+import { judgeGiftsPure } from '@/lib/engine/v2/judge';
 import type { GiftVerdict, Squad } from '@/lib/engine/v2/types';
 import { localeRows, nameOf } from './locale';
 import { floorRangeCovers } from './floor-range';
@@ -101,8 +100,8 @@ export interface Recommendation {
 /**
  * 기프트 판정 묶음 — 절 판정(`evaluateGifts`)과 보유 기프트 연쇄(`chain`).
  *
- * 화면(`recommendForSquad`)과 MCP `check_gifts` 가 **같은 길**을 탄다. 둘이 따로
- * 세면 「켜진다」가 두 가지 답을 낸다.
+ * 화면(`recommendForSquad`) · MCP `check_gifts` · 런 시뮬레이터가 **같은 길**을 탄다.
+ * 따로 세면 「켜진다」가 두 가지 답을 낸다.
  *
  * `data` 를 주면 그것을 쓴다 — 캐시한 엔진 데이터를 넘기는 자리다. 안 주면 여기서 읽는다.
  */
@@ -111,28 +110,9 @@ export async function judgeGifts(input: {
 	heldGiftIds: string[];
 	data?: EngineData;
 }): Promise<{ verdicts: Map<string, GiftVerdict>; chainDepth: Map<string, number> }> {
-	const { squad, heldGiftIds } = input;
 	const data = input.data ?? (await loadEngineData(canonical));
-
-	// 판정은 절만 본다 — 폐기 5표가 하나도 안 들어간다
-	const verdicts = evaluateGifts({
-		squad,
-		abilities: data.abilities,
-		abilityConds: data.abilityConds,
-		supply: data.supply,
-	});
-	const byGift = new Map(verdicts.map((v) => [v.giftId, v]));
-
-	const links = chain({
-		heldGiftIds,
-		giftEffects: data.giftEffects,
-		effectRefs: data.effectRefs,
-		giftRefs: data.giftRefs,
-		verdicts,
-	});
-	const depthByGift = new Map(links.map((l) => [l.giftId, l.depth]));
-
-	return { verdicts: byGift, chainDepth: depthByGift };
+	// 셈은 순수 본체 한 곳(`lib/engine/v2/judge.ts`)이다 — 런 시뮬레이터도 같은 것을 부른다
+	return judgeGiftsPure(data, input.squad, input.heldGiftIds);
 }
 
 export async function recommendForDeck(
