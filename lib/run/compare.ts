@@ -12,8 +12,16 @@
  * 점수와 근거는 여기서 세지 않는다 — 재생은 `simulateRun`(kind B)이고 순위는 그 안의
  * `rank.ts` 가 낸다.
  */
-import { offerGifts, offerPacks } from './offers';
-import { scriptedChooser, simulateRun, type FloorStep, type GiftPick, type PackPick, type RunRecord } from './run';
+import {
+	STOP,
+	scriptedChooser,
+	simulateRun,
+	walkFloors,
+	type FloorStep,
+	type GiftPick,
+	type PackPick,
+	type RunRecord,
+} from './run';
 import type { Deck } from './deck';
 import type { World } from './world';
 
@@ -58,13 +66,6 @@ export interface Comparison {
 	giftCounted: number;
 }
 
-function check(kind: string, floor: number, id: string | null, offered: string[]): void {
-	// `simulateRun` 의 검사와 같은 말 — 후보 밖은 조용히 넘기지 않는다
-	if (id !== null && !offered.includes(id)) {
-		throw new Error(`${floor}층 ${kind} ${id} 는 후보(${offered.join(', ')})에 없다`);
-	}
-}
-
 /**
  * 사람의 선택을 재생한 B 기록. 층마다 엔진 순위도 **그 B 상태로** 채워진다(`simulateRun` 이 낸다).
  * 비어 있지 않은 이유만 `reason` 으로 붙인다.
@@ -102,29 +103,28 @@ export interface PlayState {
  * 지금까지의 선택으로 지금 층의 후보를 낸다 — **순위를 세지 않는다**(플레이 중에는 엔진 판단을
  * 숨긴다). 지금 층까지만 걷고 멈춘다.
  *
- * 걸음은 `simulateRun` 과 같다(후보 → 팩 → 기프트 후보 → 기프트). 같은지는 검사가 층마다 견준다.
+ * 걸음은 `simulateRun` 과 같은 `walkFloors` 다 — 순위를 세는 고리만 없다.
  */
 export function playState(world: World, seed: number, choices: ReadonlyArray<PlayChoice>): PlayState {
-	const visited = new Set<string>();
-	const held: string[] = [];
-	for (let floor = 1; floor <= world.floors; floor++) {
-		const offeredPacks = offerPacks(world, seed, floor, visited);
-		const c = choices[floor - 1];
-		if (!c) return { floor, done: false, held: [...held], offeredPacks };
-		check('팩', floor, c.pack, offeredPacks);
-		// 후보가 없던 층(「후보 없음」) · 안 고른 층
-		if (offeredPacks.length === 0 || c.pack === null) continue;
-		visited.add(c.pack);
-		const offeredGifts = offerGifts(world, seed, floor, c.pack, new Set(held));
-		if (c.gift === undefined) {
-			if (floor !== choices.length) throw new Error(`${floor}층 기프트가 비었는데 뒤 층 선택이 있다`);
-			return { floor, done: false, held: [...held], pack: c.pack, offeredGifts };
-		}
-		if (offeredGifts.length === 0) continue;
-		check('기프트', floor, c.gift, offeredGifts);
-		if (c.gift !== null) held.push(c.gift);
-	}
-	return { floor: world.floors + 1, done: true, held };
+	const end = walkFloors(world, seed, {
+		// 선택이 다 떨어진 자리에서 멈춘다. 빈 후보는 재생(`simulateRun`)처럼 묻지 않고 null
+		pickPack: (floor, offered) => {
+			const c = choices[floor - 1];
+			if (!c) return STOP;
+			return offered.length === 0 ? null : c.pack;
+		},
+		pickGift: (floor, _pack, offered) => {
+			const c = choices[floor - 1]!;
+			if (c.gift === undefined) {
+				if (floor !== choices.length) throw new Error(`${floor}층 기프트가 비었는데 뒤 층 선택이 있다`);
+				return STOP;
+			}
+			return offered.length === 0 ? null : c.gift;
+		},
+	});
+	if (!end.stopped) return { floor: world.floors + 1, done: true, held: end.held };
+	if (end.stage === 'pack') return { floor: end.floor, done: false, held: end.held, offeredPacks: end.offeredPacks };
+	return { floor: end.floor, done: false, held: end.held, pack: end.packId, offeredGifts: end.offeredGifts };
 }
 
 const rate = (hit: number, of: number) => (of === 0 ? 0 : hit / of);

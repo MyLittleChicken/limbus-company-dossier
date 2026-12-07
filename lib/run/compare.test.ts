@@ -198,3 +198,29 @@ test('실데이터: 진동 시드 1 — A 재생은 일치율 1, 한 층을 틀�
 	assert.equal(off.floors[1]!.giftMatch, null);
 	assert.ok(off.floors.filter((f) => f.floor !== 2).every((f) => f.packMatch));
 });
+
+test('실데이터: playState 는 매 층 · 매 단계 simulateRun 과 같은 후보다(덱 3 × 시드 3 × 고르는 쪽 2)', DB, () => {
+	for (const keys of [['VIBRATION'], ['COMBUSTION'], ['BURST', 'SINKING']] as const) {
+		const deck = buildDeck(world!, [...keys]) as Deck;
+		assert.ok(!('infeasible' in deck), keys.join('+'));
+		for (const seed of [1, 2, 3]) {
+			for (const choose of [engineChooser(), offAt(2)]) {
+				const run = simulateRun(world!, deck, seed, choose);
+				const all = choicesOf(run);
+				for (let n = 0; n < run.steps.length; n++) {
+					const step = run.steps[n]!;
+					const at = `${deck.key} 시드 ${seed} ${step.floor}층`;
+					const s = playState(world!, seed, all.slice(0, n));
+					assert.equal(s.floor, step.floor, at);
+					assert.deepEqual(s.offeredPacks, step.offeredPacks, `${at} 팩`);
+					assert.deepEqual(s.held, n === 0 ? [] : run.steps[n - 1]!.heldAfter, `${at} 보유`);
+					if (step.chosenPack !== null) {
+						const g = playState(world!, seed, [...all.slice(0, n), { pack: step.chosenPack }]);
+						assert.deepEqual(g.offeredGifts, step.offeredGifts, `${at} 기프트`);
+					}
+				}
+				assert.equal(playState(world!, seed, all).done, true);
+			}
+		}
+	}
+});

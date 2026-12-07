@@ -68,10 +68,75 @@ export function scriptedChooser(choices: ReadonlyArray<{ floor: number; pack: st
 	};
 }
 
-function checkPick(kind: string, floor: number, id: string | null, offered: string[]): void {
+/** 후보 밖 id 는 조용히 넘기지 않는다 */
+export function checkPick(kind: string, floor: number, id: string | null, offered: readonly string[]): void {
 	if (id !== null && !offered.includes(id)) {
 		throw new Error(`${floor}층 ${kind} ${id} 는 후보(${offered.join(', ')})에 없다`);
 	}
+}
+
+/** 걸음을 여기서 멈춘다 — 그 층의 지금 단계 후보를 돌려받는다(B 플레이가 지금 층을 물을 때) */
+export const STOP: unique symbol = Symbol('멈춤');
+
+/**
+ * 층을 걷는 쪽이 부르는 고리. **후보가 비어도 부른다** — 멈출 기회를 주려고다. 빈 후보에서
+ * id 를 돌려주면 `checkPick` 이 멈춘다. 고르는 쪽(엔진 · 재생)은 빈 후보면 묻지 말고 null 을 준다.
+ */
+export interface WalkHooks {
+	pickPack(floor: number, offered: string[], held: readonly string[]): string | null | typeof STOP;
+	pickGift(floor: number, packId: string, offered: string[], held: readonly string[]): string | null | typeof STOP;
+	/** 한 층을 마쳤다. `held` 는 마친 뒤 보유. `note` 는 「후보 없음」 · 「선택 안 함」 · 「기프트 후보 없음」 · 「기프트 선택 안 함」 */
+	floorDone?(f: { floor: number; pack: string | null; gift: string | null; held: readonly string[]; note?: string }): void;
+}
+
+export type WalkEnd =
+	| { stopped: false; held: string[] }
+	| { stopped: true; stage: 'pack'; floor: number; held: string[]; offeredPacks: string[] }
+	| { stopped: true; stage: 'gift'; floor: number; held: string[]; packId: string; offeredGifts: string[] };
+
+/**
+ * 층 걸음 — **한 곳이다.** 후보 → 팩 → (간 팩 기록) → 기프트 후보(보유 · 합성 결과물 밖) → 기프트
+ * → 보유. `simulateRun`(순위 · 기록)과 B 플레이의 `playState`(순위 없이 지금 층까지)가 같이 쓴다.
+ */
+export function walkFloors(world: World, seed: number, hooks: WalkHooks): WalkEnd {
+	const visited = new Set<string>();
+	const held: string[] = [];
+	const done = (floor: number, pack: string | null, gift: string | null, note?: string) =>
+		hooks.floorDone?.({ floor, pack, gift, held, ...(note ? { note } : {}) });
+
+	for (let floor = 1; floor <= world.floors; floor++) {
+		const offeredPacks = offerPacks(world, seed, floor, visited);
+		const pack = hooks.pickPack(floor, offeredPacks, held);
+		if (pack === STOP) return { stopped: true, stage: 'pack', floor, held: [...held], offeredPacks };
+		checkPick('팩', floor, pack, offeredPacks);
+		if (offeredPacks.length === 0) {
+			// 그 층의 팩을 전부 앞에서 갔다 — 층을 비우고 이어 간다
+			done(floor, null, null, '후보 없음');
+			continue;
+		}
+		if (pack === null) {
+			done(floor, null, null, '선택 안 함');
+			continue;
+		}
+		visited.add(pack);
+
+		const offeredGifts = offerGifts(world, seed, floor, pack, new Set(held));
+		const gift = hooks.pickGift(floor, pack, offeredGifts, held);
+		if (gift === STOP) return { stopped: true, stage: 'gift', floor, held: [...held], packId: pack, offeredGifts };
+		checkPick('기프트', floor, gift, offeredGifts);
+		if (offeredGifts.length === 0) {
+			// 팩의 기프트가 전부 보유 · 합성 결과물이다
+			done(floor, pack, null, '기프트 후보 없음');
+			continue;
+		}
+		if (gift === null) {
+			done(floor, pack, null, '기프트 선택 안 함');
+			continue;
+		}
+		held.push(gift);
+		done(floor, pack, gift);
+	}
+	return { stopped: false, held };
 }
 
 export function simulateRun(
@@ -81,56 +146,39 @@ export function simulateRun(
 	choose: Chooser,
 	kind: RunRecord['kind'] = 'A',
 ): RunRecord {
-	const visited = new Set<string>();
-	const held: string[] = [];
 	const steps: FloorStep[] = [];
+	let step!: FloorStep;
 
-	for (let floor = 1; floor <= world.floors; floor++) {
-		const offeredPacks = offerPacks(world, seed, floor, visited);
-		const step: FloorStep = {
-			floor,
-			offeredPacks,
-			packRanking: [],
-			chosenPack: null,
-			offeredGifts: [],
-			giftRanking: [],
-			chosenGift: null,
-			heldAfter: [],
-		};
-		steps.push(step);
-
-		if (offeredPacks.length === 0) {
-			// 그 층의 팩을 전부 앞에서 갔다 — 층을 비우고 이어 간다
-			step.note = '후보 없음';
+	walkFloors(world, seed, {
+		pickPack(floor, offeredPacks, held) {
+			step = {
+				floor,
+				offeredPacks,
+				packRanking: [],
+				chosenPack: null,
+				offeredGifts: [],
+				giftRanking: [],
+				chosenGift: null,
+				heldAfter: [],
+			};
+			steps.push(step);
+			if (offeredPacks.length === 0) return null;
+			step.packRanking = rankPackOffers(world, deck, [...held], offeredPacks);
+			return choose.pickPack({ floor, offered: offeredPacks, ranking: step.packRanking });
+		},
+		pickGift(floor, packId, offeredGifts, held) {
+			step.offeredGifts = offeredGifts;
+			if (offeredGifts.length === 0) return null;
+			step.giftRanking = rankGiftOffers(world, deck, [...held], packId, offeredGifts);
+			return choose.pickGift({ floor, packId, offered: offeredGifts, ranking: step.giftRanking });
+		},
+		floorDone({ pack, gift, held, note }) {
+			step.chosenPack = pack;
+			step.chosenGift = gift;
 			step.heldAfter = [...held];
-			continue;
-		}
-		step.packRanking = rankPackOffers(world, deck, held, offeredPacks);
-		const pack = choose.pickPack({ floor, offered: offeredPacks, ranking: step.packRanking });
-		checkPick('팩', floor, pack, offeredPacks);
-		if (pack === null) {
-			step.note = '선택 안 함';
-			step.heldAfter = [...held];
-			continue;
-		}
-		step.chosenPack = pack;
-		visited.add(pack);
-
-		step.offeredGifts = offerGifts(world, seed, floor, pack, new Set(held));
-		if (step.offeredGifts.length === 0) {
-			// 팩의 기프트가 전부 보유 · 합성 결과물이다
-			step.note = '기프트 후보 없음';
-			step.heldAfter = [...held];
-			continue;
-		}
-		step.giftRanking = rankGiftOffers(world, deck, held, pack, step.offeredGifts);
-		const gift = choose.pickGift({ floor, packId: pack, offered: step.offeredGifts, ranking: step.giftRanking });
-		checkPick('기프트', floor, gift, step.offeredGifts);
-		if (gift === null) step.note = '기프트 선택 안 함';
-		else held.push(gift);
-		step.chosenGift = gift;
-		step.heldAfter = [...held];
-	}
+			if (note) step.note = note;
+		},
+	});
 
 	return { kind, deckKey: deck.key, seed, difficulty: RULES.difficulty, steps };
 }
