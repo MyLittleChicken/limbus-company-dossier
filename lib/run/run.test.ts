@@ -46,13 +46,11 @@ test('가짜 세계: 고른 팩에 기프트 후보가 0 이면 기프트 선택
 	assert.deepEqual(f4.giftRanking, []);
 	assert.equal(f4.chosenGift, null);
 	assert.equal(f4.note, '기프트 후보 없음');
-	// 5층 P5 — 1층에서 g1 을 집었다(진동 · 켜짐 · 전용이라 1위)
-	assert.equal(run.steps[0]!.chosenGift, 'g1');
+	// 1층은 g4(진동 · 덱 키워드라 켜짐 · R1 재료) — 5층 P5 의 g1 은 아직 후보다
+	assert.equal(run.steps[0]!.chosenGift, 'g4');
 	const f5 = run.steps[4]!;
 	assert.equal(f5.chosenPack, 'P5');
-	assert.deepEqual(f5.offeredGifts, []);
-	assert.equal(f5.chosenGift, null);
-	assert.equal(f5.note, '기프트 후보 없음');
+	assert.deepEqual(f5.offeredGifts, ['g1']);
 });
 
 test('가짜 세계: 기프트 점수 = 값 × 켜짐 가중 + 합성 증분, 근거는 비지 않는다', () => {
@@ -62,7 +60,9 @@ test('가짜 세계: 기프트 점수 = 값 × 켜짐 가중 + 합성 증분, �
 	const by = new Map(r.map((g) => [g.giftId, g]));
 	assert.equal(by.get('g1')!.fire, 'on');
 	assert.equal(by.get('g2')!.fire, 'possible');
-	assert.ok(by.get('g2')!.why.some((s) => s.includes('판정 데이터 없음')));
+	assert.ok(by.get('g2')!.why.some((s) => s.includes('발동 조건 데이터 없음')));
+	// 판정 행이 없는 진동 기프트는 덱 키워드라 켜짐(×0.5 로 깎지 않는다)
+	assert.equal(by.get('g4')!.fire, 'on');
 	assert.equal(by.get('g3')!.fire, 'off');
 	assert.equal(by.get('g3')!.score, 0);
 	const weight = { on: 1, possible: 0.5, off: 0 } as const;
@@ -75,10 +75,10 @@ test('가짜 세계: 기프트 점수 = 값 × 켜짐 가중 + 합성 증분, �
 	assert.ok(by.get('g4')!.why.some((s) => s.includes('진동 결과 재료 1/2')), by.get('g4')!.why.join(' · '));
 	// 점수 내림차순
 	for (let i = 1; i < r.length; i++) assert.ok(r[i - 1]!.score >= r[i]!.score);
-	assert.equal(r[0]!.giftId, 'g1');
-	assert.ok(r[0]!.why.some((s) => s.includes('진동 적합')));
-	assert.ok(r[0]!.why.some((s) => s.includes('팩 전용')));
-	assert.ok(r[0]!.why.some((s) => s.startsWith('켜짐')));
+	assert.equal(r[0]!.giftId, 'g4');
+	assert.ok(r[0]!.why.some((s) => s.includes('진동 적합(인격 5/7)')));
+	assert.ok(by.get('g1')!.why.some((s) => s.includes('팩 전용')));
+	assert.ok(by.get('g1')!.why.some((s) => s.startsWith('켜짐(진동 인격 5명(≥1)')), by.get('g1')!.why.join(' · '));
 });
 
 test('가짜 세계: 팩 순위는 근거를 단다', () => {

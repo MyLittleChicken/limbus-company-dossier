@@ -14,12 +14,12 @@ import { judgeGiftsPure } from '@/lib/engine/v2/judge';
 import { reachOf, type Recipe } from '@/lib/engine/v2/fusion';
 import { rankPacksPure, type RankedGift, type RankedPack } from '@/lib/engine/v2/pack-rank';
 import { fitOf, fusionOf, type AxisSupply } from '@/lib/engine/v2/score';
-import type { GiftVerdict, Reason } from '@/lib/engine/v2/types';
 import type { Deck } from './deck';
+import { runFireOf, type Fire, type RunFire, type RunReason } from './fire';
 import { KEYWORDS, KEYWORD_KO, RULES, type Keyword } from './rules';
 import type { World } from './world';
 
-export type Fire = 'on' | 'possible' | 'off';
+export type { Fire } from './fire';
 
 export interface PackPick {
 	packId: string;
@@ -117,58 +117,69 @@ function refLabel(r: { refKind: string; refId: string }): string {
 	}
 }
 
+/** 축 조건의 공급 층 — 「인격」(tag) 과 「스킬」(skill) 은 다른 수라 이름을 갈라 쓴다 */
+const SUPPLY_KO: Record<string, string> = { tag: '인격', skill: '스킬', any: '인격·스킬' };
+
 /**
- * 조건 하나 — 「진동 출격 5명(≥1)」 · 「파열 출격 0명(필요 1)」 · 「코인 single 전투 중」 · 「1번 자리 채움」.
- * 「5/1」 처럼 쓰면 분수로 읽혀 문턱을 넘었는지 헷갈린다.
+ * 조건 하나 — 「진동 인격 5명(≥1)」 · 「진동 스킬 3명(≥1)」 · 「파열 인격 0명(필요 1)」 ·
+ * 「진동 전투 중 → 출격 인격 5명이 부여」 · 「코인 single 전투 중」.
+ * 축 조건은 **공급 층을 이름에 넣는다** — 한 이름 아래 두 수가 나오면 안 된다(인격 5 · 스킬 3).
+ * 분모가 출격이 아니면 「(편성)」 · 「(대기)」를 붙인다. 「5/1」 처럼 쓰면 분수로 읽혀 헷갈린다.
  */
-function reasonText(r: Reason): string {
-	if (r.refKind === 'deployment') {
-		const slot = /[0-9]+/.exec(r.refId)?.[0] ?? r.refId;
-		if (r.verdict === 'unknown') return `${slot}번 자리 판정 불가`;
-		return `${slot}번 자리 ${r.verdict === 'satisfied' ? '채움' : '빔'}`;
-	}
+function reasonText(r: RunReason): string {
 	const label = refLabel(r);
+	if (r.resolved) {
+		return r.have > 0 ? `${label} 전투 중 → 출격 인격 ${r.have}명이 부여` : `${label} 전투 중 → 출격에 부여 인격 없음`;
+	}
 	if (r.verdict === 'unknown' || r.need === null) return `${label} 전투 중`;
-	const den = r.denominator ? `${DENOM_KO[r.denominator] ?? r.denominator} ` : '';
+	const layer = r.refKind === 'axis' ? ` ${SUPPLY_KO[r.supply] ?? r.supply}` : '';
+	const scope = r.scope !== 'field' ? `(${DENOM_KO[r.scope] ?? r.scope})` : '';
 	return r.verdict === 'satisfied'
-		? `${label} ${den}${r.have}명(≥${r.need})`
-		: `${label} ${den}${r.have}명(필요 ${r.need})`;
+		? `${label}${layer}${scope} ${r.have}명(≥${r.need})`
+		: `${label}${layer}${scope} ${r.have}명(필요 ${r.need})`;
 }
 
-/** 켜짐 상태와 그 근거가 된 절 조건 */
-function fireText(fire: Fire, v: GiftVerdict | undefined): string {
-	if (!v) return '가능 — 판정 데이터 없음';
-	if (v.reasons.length === 0) return '가능 — 발동 조건 미추출';
+/**
+ * 켜짐과 그 근거 — 절 조건(자리 조건 뺌) · 키워드 판정.
+ * 「켜짐(진동 스킬 3명(≥1) · 덱 키워드)」 · 「가능(발동 조건 데이터 없음)」 · 「꺼짐(출혈 인격 0명(필요 1))」.
+ */
+function fireText(rf: RunFire): string {
 	// 같은 문장은 한 번만(강화 절이 원 절과 같은 조건을 되풀이한다)
-	const pick = (rs: Reason[]) => [...new Set(rs.map(reasonText))].slice(0, 2).join(' · ');
-	if (fire === 'on') {
-		const sat = v.reasons.filter((r) => r.verdict === 'satisfied');
-		return sat.length > 0 ? `켜짐(${pick(sat)})` : '켜짐';
+	const pick = (rs: RunReason[]) => [...new Set(rs.map(reasonText))].slice(0, 2).join(' · ');
+	const parts: string[] = [];
+	if (rf.clause === 'nodata') parts.push('발동 조건 데이터 없음');
+	else if (rf.clause === 'on') parts.push(pick(rf.reasons));
+	else if (rf.clause === 'off') {
+		const dead = rf.reasons.filter((r) => r.verdict === 'unsatisfied');
+		parts.push(pick(dead.length > 0 ? dead : rf.reasons));
+	} else {
+		// 가능 — 충족하지 못한 것(미충족 · 전투 중)이 까닭이다
+		const sat = rf.reasons.filter((r) => r.verdict === 'satisfied').length;
+		parts.push(`조건 ${sat}/${rf.reasons.length} 충족 · ${pick(rf.reasons.filter((r) => r.verdict !== 'satisfied'))}`);
 	}
-	if (fire === 'off') {
-		const dead = v.reasons.filter((r) => r.verdict === 'unsatisfied' && r.blocking);
-		return `꺼짐(${pick(dead.length > 0 ? dead : v.reasons)})`;
-	}
-	// 가능 — 충족하지 못한 것(미충족 · 전투 중)이 까닭이다
-	const open = v.reasons.filter((r) => r.verdict !== 'satisfied');
-	return `가능(조건 ${v.satisfied}/${v.total} 충족 · ${pick(open)})`;
+	if (rf.slotsDropped > 0) parts.push('자리 조건은 범위로 보고 뺌');
+	if (rf.keyword === 'on') parts.push('덱 키워드');
+	else if (rf.keyword === 'possible') parts.push('덱 밖 키워드 · 출격 공급 있음');
+	else if (rf.keyword === 'off') parts.push('덱 밖 키워드 · 출격 공급 0');
+	return `${FIRE_KO[rf.fire]}(${parts.filter(Boolean).join(' · ')})`;
 }
 
 /** 공격 유형 기프트 키워드 — 상태 키워드가 아니라 「덱 밖」으로 부르지 않는다 */
 const ATTACK_KEYWORDS = new Set(['SLASH', 'PENETRATE', 'HIT']);
 
 /**
- * 키워드 적합 — 「진동 적합(출격 5/7)」 · 「화상(덱 밖 키워드 · 출격 4/7)」 ·
- * 「참격 공격 유형(출격 4/7)」 · 「범용(키워드 없음)」. 수는 `fitOf` 가 본 공급 인원이다.
+ * 키워드 적합 — 「진동 적합(인격 5/7)」 · 「화상(덱 밖 키워드 · 인격 4/7)」 ·
+ * 「참격 공격 유형(출격 4/7)」 · 「범용(키워드 없음)」. 수는 `fitOf` 가 본 공급 인원이다 —
+ * 축은 인격 취급(tag 층) 수라 「인격」, 공격 유형은 스킬의 공격 유형이라 「출격」이다.
  */
 function fitText(keywordId: string | null, supply: AxisSupply, deck: Deck): string {
 	const ko = keywordKo(keywordId);
 	if (ko === '범용') return '범용(키워드 없음)';
 	const n = Math.round(fitOf(keywordId, supply) * supply.fieldSize);
-	const of = `출격 ${n}/${supply.fieldSize}`;
 	const k = keywordId!.toUpperCase();
+	if (ATTACK_KEYWORDS.has(k)) return `${ko} 공격 유형(출격 ${n}/${supply.fieldSize})`;
+	const of = `인격 ${n}/${supply.fieldSize}`;
 	if (deck.keywords.includes(k as Keyword)) return `${ko} 적합(${of})`;
-	if (ATTACK_KEYWORDS.has(k)) return `${ko} 공격 유형(${of})`;
 	return `${ko}(덱 밖 키워드 · ${of})`;
 }
 
@@ -223,18 +234,22 @@ function progressOf(world: World, held: ReadonlySet<string>, add: readonly strin
 
 interface Scored {
 	g: RankedGift;
+	/** 런 켜짐 — 화면의 `g.fire` 가 아니라 이것을 쓴다(`fire.ts`) */
+	rf: RunFire;
+	fire: Fire;
 	fusion: number;
 	score: number;
 }
 
-function scoreGifts(world: World, held: string[], gifts: RankedGift[], supply: AxisSupply): Scored[] {
+function scoreGifts(world: World, deck: Deck, held: string[], gifts: RankedGift[], supply: AxisSupply): Scored[] {
 	const owned = new Set(held);
 	const resultFit = resultFitOf(world, supply);
 	const base = fusionOf({ recipes: world.data.recipes, resultFit, have: owned, owned, candidates: 1 });
 	return gifts.map((g) => {
 		const fusion =
 			fusionOf({ recipes: world.data.recipes, resultFit, have: new Set([...owned, g.id]), owned, candidates: 1 }) - base;
-		return { g, fusion, score: g.value * RULES.fireWeight[g.fire] + fusion };
+		const rf = runFireOf(world, deck, supply, g.id, g.keywordId);
+		return { g, rf, fire: rf.fire, fusion, score: g.value * RULES.fireWeight[rf.fire] + fusion };
 	});
 }
 
@@ -247,24 +262,24 @@ export function rankGiftOffers(world: World, deck: Deck, held: string[], packId:
 	const supply = ranked.axisSupply;
 	const resultFit = resultFitOf(world, supply);
 	const owned = new Set(held);
-	const scored = scoreGifts(world, held, ranked.packs[0]!.gifts, supply).sort(byScore);
+	const scored = scoreGifts(world, deck, held, ranked.packs[0]!.gifts, supply).sort(byScore);
 
 	return scored.map((s, n) => {
 		const { g } = s;
-		const why: string[] = [fitText(g.keywordId, supply, deck), tierKo(g.tier), fireText(g.fire, g.verdict)];
+		const why: string[] = [fitText(g.keywordId, supply, deck), tierKo(g.tier), fireText(s.rf)];
 		if (g.chainDepth !== null) why.push(`보유 기프트 연쇄 ${g.chainDepth}홉`);
 		if (g.exclusive) why.push('팩 전용');
 		const prog = progressOf(world, owned, [g.id], resultFit).slice(0, 2);
 		for (const p of prog) {
 			why.push(`${giftName(world, p.resultId)} 재료 ${p.after}/${p.total}${p.fit > 0 ? '' : '(덱 밖 결과물)'}`);
 		}
-		why.push(`점수 ${f2(g.value)}×${RULES.fireWeight[g.fire]}${s.fusion > 0 ? ` + 합성 ${f2(s.fusion)}` : ''} = ${f2(s.score)}`);
+		why.push(`점수 ${f2(g.value)}×${RULES.fireWeight[s.fire]}${s.fusion > 0 ? ` + 합성 ${f2(s.fusion)}` : ''} = ${f2(s.score)}`);
 		why.push(margin(n, scored.map((x) => ({ name: giftName(world, x.g.id), score: x.score })), '값 · id 순'));
 		return {
 			giftId: g.id,
 			name: giftName(world, g.id),
 			value: g.value,
-			fire: g.fire,
+			fire: s.fire,
 			keywordId: g.keywordId,
 			tier: g.tier,
 			exclusive: g.exclusive,
@@ -340,10 +355,10 @@ export function rankPackOffers(world: World, deck: Deck, held: string[], offered
 					? `${KEYWORD_KO[counts[0]!.k]} 기프트 ${counts[0]!.c}/${pool.length}`
 					: `${counts.map(({ k, c }) => `${KEYWORD_KO[k]} ${c}`).join(' · ')} / 기프트 ${pool.length}`,
 			);
-			const top = scoreGifts(world, held, pool, supply).sort(byScore).slice(0, 2);
+			const top = scoreGifts(world, deck, held, pool, supply).sort(byScore).slice(0, 2);
 			why.push(
 				`상위: ${top
-					.map(({ g }) => `${giftName(world, g.id)}(${keywordKo(g.keywordId)}·${tierKo(g.tier)}·${FIRE_KO[g.fire]})`)
+					.map(({ g, fire }) => `${giftName(world, g.id)}(${keywordKo(g.keywordId)}·${tierKo(g.tier)}·${FIRE_KO[fire]})`)
 					.join(', ')}`,
 			);
 			const off = pool.filter((g) => g.fire === 'off').length;

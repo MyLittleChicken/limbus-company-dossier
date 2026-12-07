@@ -44,12 +44,11 @@ test('A 의 선택을 그대로 재생하면 B 는 A 와 같은 걸음이고 일
 	assert.equal(c.packAgree, 1);
 	assert.equal(c.giftAgree, 1);
 	assert.ok(c.floors.every((f) => f.packMatch));
-	// 2층은 후보가 없어 팩 분모에서 빠진다 · 4 · 5층은 기프트 후보가 없어 기프트 분모에서 빠진다
+	// 2층은 후보가 없어 팩 분모에서 빠진다 · 4층은 기프트 후보가 없어 기프트 분모에서 빠진다
 	assert.equal(c.packCounted, 5);
 	assert.equal(c.floors[1]!.giftMatch, null);
 	assert.equal(c.floors[3]!.giftMatch, null);
-	assert.equal(c.floors[4]!.giftMatch, null);
-	assert.equal(c.giftCounted, 3);
+	assert.equal(c.giftCounted, 4);
 	// A 경로는 A 의 선택 그대로
 	assert.deepEqual(c.floors.map((f) => f.aPath.pack), a.steps.map((s) => s.chosenPack));
 });
@@ -87,18 +86,18 @@ test('같은 팩에서 다른 기프트를 고르면 giftMatch false 다', () =>
 	const w = fakeWorld();
 	const deck = fakeDeck(w);
 	const a = simulateRun(w, deck, 1, engineChooser());
-	// 1층 P1 에서 기프트 2위(g4) — 이후는 B 상태에서 엔진처럼
+	// 1층 P1 에서 기프트 2위(g1) — 이후는 B 상태에서 엔진처럼
 	const e = engineChooser();
 	const giftOff: Chooser = {
 		pickPack: (s) => e.pickPack(s),
 		pickGift: (s) => (s.floor === 1 ? (s.ranking[1]?.giftId ?? null) : e.pickGift(s)),
 	};
 	const b = replayChoices(w, deck, 1, choicesOf(simulateRun(w, deck, 1, giftOff)));
-	assert.equal(b.steps[0]!.chosenGift, 'g4');
+	assert.equal(b.steps[0]!.chosenGift, 'g1');
 	const c = compareRuns(b, a);
 	assert.equal(c.floors[0]!.packMatch, true);
 	assert.equal(c.floors[0]!.giftMatch, false);
-	assert.equal(c.floors[0]!.engineAtMine.gift?.giftId, 'g1');
+	assert.equal(c.floors[0]!.engineAtMine.gift?.giftId, 'g4');
 });
 
 test('적어 둔 이유는 그 층에 붙고, 비교에 그대로 실린다', () => {

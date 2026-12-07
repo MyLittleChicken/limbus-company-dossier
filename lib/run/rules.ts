@@ -46,3 +46,15 @@ export const RULES = {
 	/** 기프트 점수의 켜짐 가중 — 값 × 가중 + 합성 증분 */
 	fireWeight: { on: 1, possible: 0.5, off: 0 },
 } as const;
+
+/**
+ * 키워드가 붙었지만 **보유자 한정이 아닌** 기프트 — 덱 키워드와 무관하게 쓰인다.
+ * 런 켜짐의 키워드 판정(덱 키워드 → 켜짐 · 덱 밖 → 가능/꺼짐)에서 뺀다. 절 판정만 본다.
+ * id 는 이름으로 찾아 박았다(실 DB 검사가 이름을 확인한다).
+ */
+export const UNIVERSAL_KEYWORD_GIFTS: Readonly<Record<string, string>> = {
+	'9066': '네뷸라이저',
+	'9056': '네잎클로버',
+	'9070': '명경지수',
+	'9065': '미적 감각',
+};
