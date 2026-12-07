@@ -9,7 +9,9 @@
  *
  *   { op: 'decks' }                          덱 28(못 짜는 덱은 까닭) · 시드 · 층 수
  *   { op: 'next', deckKey, seed, choices }   지금 자리 — 시작 기프트 후보 · 팩 후보(+기프트 풀) · 고른 팩의 보상 회 후보
- *   { op: 'save', deckKey, seed, choices }   B 재생 · A 경로 · 비교 → var/play/<seed>/<key>-<시각>.json
+ *   { op: 'save', deckKey, seed, choices }   B 재생 · A 경로 · 비교 · meta → var/play/<seed>/<key>-<시각>.json
+ *
+ * 저장은 덮어쓰지 않는다(`wx`). 같은 이름이 있으면 409.
  */
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -17,7 +19,9 @@ import * as z from 'zod';
 import { compareRuns, playState, replayChoices, type Comparison } from './compare';
 import { giftName, keywordKo, tierKo } from './rank';
 import { engineChooser, simulateRun } from './run';
-import { KEYWORD_KO, RULES } from './rules';
+import { KEYWORD_KO, RULES, type Keyword } from './rules';
+import { playMeta } from './play-meta';
+import { isDeckKeyword } from './offers';
 import type { Deck, DeckResult } from './deck';
 import type { World } from './world';
 
@@ -29,6 +33,8 @@ export interface PlayContext {
 	/** 저장 기준 경로. 라우트는 `process.cwd()` */
 	root: string;
 	now: () => Date;
+	/** 엔진 소스 해시(`engineSourceHash`) — 저장 meta 에 싣는다. 없으면 뺀다 */
+	engineHash?: string | undefined;
 }
 
 const ROLE_KO = { gate: '게이트', free: '자유', backup: '대기' } as const;
@@ -36,7 +42,8 @@ const ROLE_KO = { gate: '게이트', free: '자유', backup: '대기' } as const
 const choice = z.object({
 	pack: z.string().min(1).nullable(),
 	gifts: z.array(z.string().min(1).nullable()).max(RULES.giftPicksPerFloor).optional(),
-	note: z.string().max(500).optional(),
+	// 한 층에 시작 · 보상 3회의 이유가 「 / 」로 이어 붙는다
+	note: z.string().max(1000).optional(),
 });
 const body = z.discriminatedUnion('op', [
 	z.object({ op: z.literal('decks') }),
@@ -53,19 +60,29 @@ export interface GiftCard {
 	name: string;
 	tier: number | null;
 	keywordId: string | null;
+	/** 키워드 한국어 이름 — 「진동」 · 「참격」 · 키워드가 없으면 「범용」 */
+	keyword: string;
 	/** 「진동 · 3등급」 */
 	label: string;
+	/** 덱 키워드 기프트(사실 — 엔진 판단이 아니다) */
+	deck?: boolean;
+	/** 기본(0단계) 효과 글 — 도감 기프트 상세와 같은 글. 없으면 뺀다 */
+	effect?: string;
 	/** 이미 보유 — 팩에서 다시 안 나온다 */
 	held?: boolean;
 	/** 합성 결과물 — 팩에서 못 집는다 */
 	fusion?: boolean;
 }
 
-function giftCard(world: World, id: string, held?: ReadonlySet<string>): GiftCard {
+function giftCard(world: World, id: string, keywords: readonly Keyword[], held?: ReadonlySet<string>): GiftCard {
 	const g = world.gifts.get(id);
 	const tier = g?.tier ?? null;
 	const keywordId = g?.keywordId ?? world.resultKeyword.get(id) ?? null;
-	const card: GiftCard = { id, name: giftName(world, id), tier, keywordId, label: `${keywordKo(keywordId)} · ${tierKo(tier)}` };
+	const keyword = keywordKo(keywordId);
+	const card: GiftCard = { id, name: giftName(world, id), tier, keywordId, keyword, label: `${keyword} · ${tierKo(tier)}` };
+	if (isDeckKeyword(world, keywords, id)) card.deck = true;
+	const effect = world.giftEffects.get(id);
+	if (effect) card.effect = effect;
 	if (held?.has(id)) card.held = true;
 	if (world.fusionResults.has(id)) card.fusion = true;
 	return card;
@@ -111,10 +128,11 @@ export async function handlePlay(raw: unknown, ctx: PlayContext): Promise<{ stat
 				seeds: RULES.seeds,
 				decks: ctx.decks.map((d) =>
 					'infeasible' in d
-						? { key: d.key, label: d.label, infeasible: true, reason: d.reason }
+						? { key: d.key, label: d.label, keywords: d.keywords.map((k) => KEYWORD_KO[k]), infeasible: true, reason: d.reason }
 						: {
 								key: d.key,
 								label: d.label,
+								keywords: d.keywords.map((k) => KEYWORD_KO[k]),
 								gate: d.keywords.map((k) => `${KEYWORD_KO[k]} ${d.gate[k] ?? 0}/${RULES.fieldSize}`).join(' · '),
 								slots: d.slots.map((s) => ({
 									name: s.name,
@@ -143,6 +161,7 @@ export async function handlePlay(raw: unknown, ctx: PlayContext): Promise<{ stat
 
 	if (req.op === 'next') {
 		const held = new Set(s.held);
+		const card = (id: string, h?: ReadonlySet<string>) => giftCard(world, id, deck.keywords, h);
 		return {
 			status: 200,
 			body: {
@@ -152,18 +171,24 @@ export async function handlePlay(raw: unknown, ctx: PlayContext): Promise<{ stat
 				...(s.stage ? { stage: s.stage } : {}),
 				...(s.round !== undefined ? { round: s.round } : {}),
 				rounds: RULES.giftPicksPerFloor,
-				held: s.held.map((id) => giftCard(world, id)),
+				held: s.held.map((id) => card(id)),
+				fusions: s.fusions.map((f) => ({
+					floor: f.floor,
+					round: f.round,
+					result: card(f.resultId),
+					consumed: f.consumed.map((id) => giftName(world, id)),
+				})),
 				...(s.offeredPacks
 					? {
 							offeredPacks: s.offeredPacks.map((id) => ({
 								id,
 								name: world.packNames.get(id) ?? id,
-								gifts: (world.packGifts.get(id) ?? []).map((g) => giftCard(world, g, held)),
+								gifts: (world.packGifts.get(id) ?? []).map((g) => card(g, held)),
 							})),
 						}
 					: {}),
 				...(s.pack !== undefined ? { pack: { id: s.pack, name: world.packNames.get(s.pack) ?? s.pack } } : {}),
-				...(s.offeredGifts ? { offeredGifts: s.offeredGifts.map((g) => giftCard(world, g)) } : {}),
+				...(s.offeredGifts ? { offeredGifts: s.offeredGifts.map((g) => card(g)) } : {}),
 			},
 		};
 	}
@@ -181,9 +206,16 @@ export async function handlePlay(raw: unknown, ctx: PlayContext): Promise<{ stat
 	const a = simulateRun(world, deck, req.seed, engineChooser());
 	const comparison = compareRuns(run, a);
 	const names = namesOf(world, comparison);
+	const meta = playMeta(world, deck, ctx.engineHash);
 	const rel = join('var', 'play', String(req.seed), `${deck.key}-${at.replace(/:/g, '-')}.json`);
 	const abs = join(ctx.root, rel);
 	mkdirSync(dirname(abs), { recursive: true });
-	writeFileSync(abs, `${JSON.stringify({ run, comparison, names }, null, 2)}\n`);
+	try {
+		// 덮어쓰지 않는다 — 같은 시각 두 번 누름 · 시계 되감김
+		writeFileSync(abs, `${JSON.stringify({ meta, run, comparison, names }, null, 2)}\n`, { flag: 'wx' });
+	} catch (e) {
+		if ((e as NodeJS.ErrnoException).code === 'EEXIST') return { status: 409, body: { error: `${rel} 가 이미 있다 — 덮어쓰지 않는다` } };
+		throw e;
+	}
 	return { status: 200, body: { path: rel, comparison, names } };
 }

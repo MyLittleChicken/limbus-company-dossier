@@ -1,6 +1,7 @@
 import { allDeckSpecs, buildDeck } from '@/lib/run/deck';
 import { labEnabled } from '@/lib/lab-gate';
 import { handlePlay, type PlayContext } from '@/lib/run/play-api';
+import { engineSourceHash } from '@/lib/run/play-meta';
 import { loadWorld } from '@/lib/run/world';
 
 /**
@@ -21,6 +22,8 @@ function load(): Promise<PlayContext> {
 		decks: allDeckSpecs().map((k) => buildDeck(world, k)),
 		root: process.cwd(),
 		now: () => new Date(),
+		// 저장 meta — 개발 서버가 뜬 뒤 엔진 소스를 고쳐도 세계와 함께 다시 읽을 때까지는 그때 값이다
+		engineHash: engineSourceHash(process.cwd()),
 	}));
 	context.catch(() => {
 		context = null;

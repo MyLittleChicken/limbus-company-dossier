@@ -6,6 +6,7 @@ import { loadEngineData, type EngineData } from '@/lib/engine/v2/load';
 import { floorRangeCovers } from '@/lib/queries/canonical/floor-range';
 import { identityAxes } from '@/lib/mcp/axes';
 import { KEYWORDS, RULES, type Keyword } from './rules';
+import { stripMarkup } from './play-view';
 import strengthTable from './data/identity-strength.json';
 
 export interface IdentityInfo {
@@ -22,6 +23,8 @@ export interface IdentityInfo {
 export interface World {
 	data: EngineData;
 	floors: number;
+	/** 캐노니컬 `mirror_dungeon.version`(「MD7」) — B 저장 meta 에 싣는다 */
+	dungeonVersion: string;
 	/** 층 → 그 층에 나오는 팩 id(정렬) */
 	floorPacks: Map<number, string[]>;
 	/** 팩 id → 기프트 id(정렬) */
@@ -37,10 +40,21 @@ export interface World {
 	resultTier: Map<string, number | null>;
 	/** 합성 결과물 id → 이름. 결과물은 팩 밖에 있을 수 있어 `gifts` 에 없다 */
 	resultNames: Map<string, string>;
+	/**
+	 * 기프트(팩 기프트 · 합성 결과물) id → 기본(0단계) 효과 글. ko, 없으면 en. 서식 태그는 걷었다.
+	 * 도감 기프트 상세와 같은 `gift_stage_text.desc` 다. B 플레이 카드만 쓴다 — 엔진은 안 본다.
+	 */
+	giftEffects: Map<string, string>;
 	identities: IdentityInfo[];
 }
 
 const STRENGTH = strengthTable as Record<string, number>;
+
+/** 효과 글 — ko 의 desc, 없으면 en 의 desc. 서식 태그는 걷는다 */
+function descKo(rows: ReadonlyArray<{ locale: string; desc: string | null }>): string | null {
+	const desc = rows.find((r) => r.locale === 'ko')?.desc ?? rows.find((r) => r.locale === 'en')?.desc ?? null;
+	return desc === null ? null : stripMarkup(desc);
+}
 
 /** ko 우선, 없으면 en. 둘 다 없으면 null */
 function pickKo<T extends { locale: string }>(rows: readonly T[]): T | null {
@@ -89,6 +103,7 @@ export async function loadWorld(): Promise<World> {
 	const packNames = new Map<string, string>();
 	const packGifts = new Map<string, string[]>();
 	const gifts = new Map<string, { keywordId: string | null; tier: number | null; name: string }>();
+	const giftEffects = new Map<string, string>();
 	for (const p of packs) {
 		packNames.set(p.id, pickKo(p.texts)?.name ?? p.id);
 		packGifts.set(p.id, p.gifts.map((g) => g.giftId).sort(byId));
@@ -98,6 +113,8 @@ export async function loadWorld(): Promise<World> {
 				tier: row.gift.tier,
 				name: pickKo(row.gift.stages[0]?.texts ?? [])?.name ?? row.giftId,
 			});
+			const effect = descKo(row.gift.stages[0]?.texts ?? []);
+			if (effect) giftEffects.set(row.giftId, effect);
 		}
 	}
 
@@ -116,6 +133,10 @@ export async function loadWorld(): Promise<World> {
 	const resultKeyword = new Map(resultRows.map((g) => [g.id, g.keywordId] as const));
 	const resultTier = new Map(resultRows.map((g) => [g.id, g.tier] as const));
 	const resultNames = new Map(resultRows.map((g) => [g.id, pickKo(g.stages[0]?.texts ?? [])?.name ?? g.id] as const));
+	for (const g of resultRows) {
+		const effect = descKo(g.stages[0]?.texts ?? []);
+		if (effect) giftEffects.set(g.id, effect);
+	}
 
 	const identityRows = await canonical.identity.findMany({
 		orderBy: { id: 'asc' },
@@ -145,5 +166,20 @@ export async function loadWorld(): Promise<World> {
 		};
 	});
 
-	return { data, floors, floorPacks, packGifts, gifts, packNames, exclusive, fusionResults, resultKeyword, resultTier, resultNames, identities };
+	return {
+		data,
+		floors,
+		dungeonVersion: dungeon.version,
+		floorPacks,
+		packGifts,
+		gifts,
+		packNames,
+		exclusive,
+		fusionResults,
+		resultKeyword,
+		resultTier,
+		resultNames,
+		giftEffects,
+		identities,
+	};
 }

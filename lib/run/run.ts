@@ -122,6 +122,8 @@ export interface WalkedFloor {
 export interface WalkHooks {
 	pickPack(floor: number, offered: string[], held: readonly string[]): string | null | typeof STOP;
 	pickGift(at: GiftAt, offered: string[], held: readonly string[]): string | null | typeof STOP;
+	/** 기프트 하나를 집고 자동 합성까지 마쳤다 — 층을 마치기 전에도 부른다(B 화면의 합성 목록) */
+	picked?(at: GiftAt, gift: string, fused: readonly Fusion[]): void;
 	/** 한 층을 마쳤다(0층 포함) */
 	floorDone?(f: WalkedFloor): void;
 }
@@ -151,7 +153,9 @@ export function walkFloors(world: World, deck: Pick<Deck, 'keywords'>, seed: num
 			return null;
 		}
 		held.push(gift);
-		out.push({ offered, chosen: gift, fused: autoFuse(world, held) });
+		const fused = autoFuse(world, held);
+		out.push({ offered, chosen: gift, fused });
+		hooks.picked?.(at, gift, fused);
 		return null;
 	};
 	const done = (f: Omit<WalkedFloor, 'held'>) => hooks.floorDone?.({ ...f, held: [...held] });

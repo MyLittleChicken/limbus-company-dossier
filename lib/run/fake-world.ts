@@ -84,6 +84,7 @@ export function fakeWorld(): World {
 	return {
 		data,
 		floors: 6,
+		dungeonVersion: 'MD-가짜',
 		floorPacks: new Map([
 			[1, ['P1']],
 			[2, ['P1']],
@@ -108,6 +109,10 @@ export function fakeWorld(): World {
 		resultKeyword: new Map([['R1', 'Vibration']]),
 		resultTier: new Map([['R1', 4]]),
 		resultNames: new Map([['R1', '진동 결과']]),
+		giftEffects: new Map([
+			['g1', '진동 위력 +1'],
+			['R1', `진동 결과 효과 ${'긴 글 '.repeat(40).trim()}`],
+		]),
 		identities,
 	};
 }

@@ -5,7 +5,7 @@
  * 간 팩이 갈려 후보부터 달라진다. 그래서 A 경로(엔진이 혼자 간 길)와 견주지 않고, B 의 그 층
  * 상태에서 엔진이 1위로 꼽은 것과 견준다. A 경로는 참고 칸으로만 싣는다.
  *
- *   팩 일치    B 선택 === 그 층 B 상태의 엔진 1위. 후보가 없던 층(0층 포함)은 분모에서 뺀다
+ *   팩 일치    B 선택 === 그 층 B 상태의 엔진 1위. 후보가 없던 층(0층 포함)은 null — 분모에서 뺀다
  *   기프트 일치 보상 회마다 센다 — B 와 엔진이 같은 팩일 때만(0층 시작 기프트는 늘). 아니면
  *              null(분모에서 뺀다). 후보가 없던 회도 null 이다
  *
@@ -14,15 +14,18 @@
  */
 import {
 	STOP,
+	engineChooser,
 	scriptedChooser,
 	simulateRun,
 	walkFloors,
 	type FloorStep,
+	type Fusion,
 	type GiftPick,
 	type PackPick,
 	type RunRecord,
 } from './run';
 import type { Deck } from './deck';
+import type { PlayMeta } from './play-meta';
 import type { World } from './world';
 
 /**
@@ -61,7 +64,8 @@ export interface FloorCompare {
 	mine: { pack: string | null; note?: string };
 	engineAtMine: { pack: PackPick | null };
 	aPath: { pack: string | null };
-	packMatch: boolean;
+	/** 팩 후보가 없던 층(0층 · 「후보 없음」)은 null — 세지 않는다 */
+	packMatch: boolean | null;
 	gifts: RoundCompare[];
 	/** 「후보 없음」 · 「기프트 후보 없음」 … — 그 층 B 기록의 시스템 메모 */
 	stepNote?: string;
@@ -114,6 +118,8 @@ export interface PlayState {
 	pack?: string;
 	/** 시작 기프트 · 보상 단계 — 기프트 후보 */
 	offeredGifts?: string[];
+	/** 지금까지 자동 합성한 것 — 순서대로 */
+	fusions: Array<{ floor: number; round: number } & Fusion>;
 }
 
 /**
@@ -123,7 +129,11 @@ export interface PlayState {
  * 걸음은 `simulateRun` 과 같은 `walkFloors` 다 — 순위를 세는 고리만 없다.
  */
 export function playState(world: World, deck: Pick<Deck, 'keywords'>, seed: number, choices: ReadonlyArray<PlayChoice>): PlayState {
+	const fusions: PlayState['fusions'] = [];
 	const end = walkFloors(world, deck, seed, {
+		picked: (at, _gift, fused) => {
+			for (const f of fused) fusions.push({ floor: at.floor, round: at.round, ...f });
+		},
 		// 선택이 다 떨어진 자리에서 멈춘다. 빈 후보는 재생(`simulateRun`)처럼 묻지 않고 null
 		pickPack: (floor, offered) => {
 			const c = choices[floor];
@@ -140,9 +150,9 @@ export function playState(world: World, deck: Pick<Deck, 'keywords'>, seed: numb
 			return gift;
 		},
 	});
-	if (!end.stopped) return { floor: world.floors + 1, done: true, held: end.held };
+	if (!end.stopped) return { floor: world.floors + 1, done: true, held: end.held, fusions };
 	if (end.stage === 'pack') {
-		return { floor: end.floor, done: false, stage: 'pack', held: end.held, offeredPacks: end.offeredPacks };
+		return { floor: end.floor, done: false, stage: 'pack', held: end.held, offeredPacks: end.offeredPacks, fusions };
 	}
 	return {
 		floor: end.floor,
@@ -152,6 +162,7 @@ export function playState(world: World, deck: Pick<Deck, 'keywords'>, seed: numb
 		held: end.held,
 		...(end.packId !== null ? { pack: end.packId } : {}),
 		offeredGifts: end.offeredGifts,
+		fusions,
 	};
 }
 
@@ -171,7 +182,7 @@ export function compareRuns(b: RunRecord, a: RunRecord): Comparison {
 			mine: { pack: s.chosenPack, ...(reason ? { note: reason } : {}) },
 			engineAtMine: { pack },
 			aPath: { pack: aStep?.chosenPack ?? null },
-			packMatch: s.chosenPack === (pack?.packId ?? null),
+			packMatch: s.offeredPacks.length === 0 ? null : s.chosenPack === (pack?.packId ?? null),
 			gifts: s.gifts.map((r, n) => {
 				const engine = r.ranking[0] ?? null;
 				return {
@@ -187,13 +198,13 @@ export function compareRuns(b: RunRecord, a: RunRecord): Comparison {
 		if (s.note) f.stepNote = s.note;
 		return f;
 	});
-	const packFloors = floors.filter((f) => f.offeredPacks.length > 0);
+	const packFloors = floors.filter((f) => f.packMatch !== null);
 	const rounds = floors.flatMap((f) => f.gifts).filter((r) => r.match !== null);
 	return {
 		deckKey: b.deckKey,
 		seed: b.seed,
 		floors,
-		packAgree: rate(packFloors.filter((f) => f.packMatch).length, packFloors.length),
+		packAgree: rate(packFloors.filter((f) => f.packMatch === true).length, packFloors.length),
 		giftAgree: rate(rounds.filter((r) => r.match).length, rounds.length),
 		packCounted: packFloors.length,
 		giftCounted: rounds.length,
@@ -202,11 +213,58 @@ export function compareRuns(b: RunRecord, a: RunRecord): Comparison {
 
 // ── 저장 파일 → var/compare.md ────────────────────────────────
 
-/** `var/play/<seed>/<key>-<시각>.json` 한 벌. `names` 는 id → 이름(없으면 기록의 순위에서 찾는다) */
+/**
+ * `var/play/<seed>/<key>-<시각>.json` 한 벌. `names` 는 id → 이름(없으면 기록의 순위에서 찾는다).
+ * `meta` 는 저장할 때의 세계 · 규칙 · 덱(`play-meta.ts`) — W2 전 저장에는 없다.
+ */
 export interface SavedPlay {
 	run: RunRecord;
 	comparison: Comparison;
 	names?: Record<string, string>;
+	meta?: PlayMeta;
+}
+
+/** 팩 일치 — 옛 저장은 후보가 없던 층도 boolean 이었다. 후보가 없으면 null 로 본다 */
+export function packMatchOf(f: FloorCompare): boolean | null {
+	return f.offeredPacks.length === 0 ? null : f.packMatch;
+}
+
+const playKey = (p: SavedPlay) => `${p.comparison.deckKey}:${p.comparison.seed}`;
+const createdOf = (p: SavedPlay) => p.run.createdAt ?? '';
+
+/**
+ * 덱 · 시드마다 마지막 저장만 — 같은 런을 다시 하면 앞 것은 옛 것이다. 덱 키 · 시드 순.
+ * `superseded` 는 뺀 수.
+ */
+export function latestPlays(plays: ReadonlyArray<SavedPlay>): { latest: SavedPlay[]; superseded: number } {
+	const by = new Map<string, SavedPlay>();
+	for (const p of plays) {
+		const had = by.get(playKey(p));
+		if (!had || createdOf(p) > createdOf(had)) by.set(playKey(p), p);
+	}
+	const latest = [...by.values()].sort(
+		(x, y) => x.comparison.deckKey.localeCompare(y.comparison.deckKey) || x.comparison.seed - y.comparison.seed,
+	);
+	return { latest, superseded: plays.length - latest.length };
+}
+
+/** 저장한 B 기록에서 화면이 보냈던 선택을 되살린다 — 이유까지 */
+export function choicesOfRun(run: RunRecord): PlayChoice[] {
+	return run.steps.map((s) => {
+		const reason = (s as PlayStep).reason;
+		return { pack: s.chosenPack, gifts: s.gifts.map((r) => r.chosen), ...(reason ? { note: reason } : {}) };
+	});
+}
+
+/**
+ * 지금 세계로 비교를 다시 낸다(`sim:compare --recompute`). 사람의 선택은 그대로 두고 후보 · 엔진
+ * 순위 · A 경로를 새로 센다. 선택이 지금 세계에서 후보 밖이면 **던진다**(조용히 넘기지 않는다).
+ */
+export function recomputePlay(world: World, deck: Deck, play: SavedPlay): SavedPlay {
+	const run = replayChoices(world, deck, play.run.seed, choicesOfRun(play.run));
+	if (play.run.createdAt) run.createdAt = play.run.createdAt;
+	const a = simulateRun(world, deck, play.run.seed, engineChooser());
+	return { ...play, run, comparison: compareRuns(run, a) };
 }
 
 function cell(s: string): string {
@@ -230,38 +288,104 @@ function namer(p: SavedPlay): (id: string | null) => string {
 	return (id) => (id === null ? '안 고름' : (dict.get(id) ?? id));
 }
 
+/** meta 차이 중 다시 세도 못 메우는 것 — 사람이 다른 편성으로 골랐다 */
+export const DECK_DIFF = '덱 편성';
+
+export interface CompareOptions {
+	/** 저장 meta 가 지금과 다른 항목(「규칙」 · 「덱 편성」 …). 비면 같다. 없으면 견주지 않는다 */
+	metaDiff?: (p: SavedPlay) => string[];
+	/** 미플레이를 셀 덱 · 시드 — 짤 수 없는 덱은 뺀다 */
+	expected?: { decks: ReadonlyArray<{ key: string; infeasible?: boolean }>; seeds: readonly number[] };
+	/** `--recompute` 결과 — 덱 · 시드의 마지막 저장 → 다시 센 것 또는 실패 사유 */
+	recomputed?: ReadonlyMap<SavedPlay, SavedPlay | { error: string }>;
+}
+
+const where = (p: SavedPlay) => `${p.comparison.deckKey} 시드 ${p.comparison.seed} · ${createdOf(p) || '시각 없음'}`;
+
 /**
- * 플레이 기록 전부를 덱별로 묶는다. 덱마다 전체 일치율 → 층별 일치율 표 → 어긋난 층과 이유.
- * 같은 입력이면 같은 글자다(덱 키 · 시드 · 저장 시각 순).
+ * 플레이 기록 전부를 한 문서로. **덱 · 시드마다 마지막 저장만** 센다.
+ *
+ *   머리        플레이 수 · 뺀 옛 저장 수 · 일치의 뜻
+ *   미플레이     덱 × 시드 중 저장이 없는 것(`expected` 가 있을 때)
+ *   meta 다름   지금 세계 · 규칙 · 덱과 다른 때 저장한 것 — 비율에서 뺀다(다시 세면 덱 편성 말고는 넣는다)
+ *   다시 셈 실패 `--recompute` 에서 선택이 후보 밖이 된 것 — 비율에서 뺀다
+ *   덱마다      전체 일치율 → 층별 일치율 표 → 어긋난 층과 이유
+ *
+ * 같은 입력이면 같은 글자다(입력 순서와 무관).
  */
-export function compareMarkdown(plays: ReadonlyArray<SavedPlay>): string {
+export function compareMarkdown(plays: ReadonlyArray<SavedPlay>, opts: CompareOptions = {}): string {
+	const { latest, superseded } = latestPlays(plays);
+	const counted: SavedPlay[] = [];
+	const stale: string[] = [];
+	const failed: string[] = [];
+	for (const p of latest) {
+		const re = opts.recomputed?.get(p);
+		if (re && 'error' in re) {
+			failed.push(`- ${where(p)} — ${re.error}`);
+			continue;
+		}
+		const diff = opts.metaDiff?.(p) ?? [];
+		if (diff.length === 0) {
+			counted.push(re ?? p);
+			continue;
+		}
+		const rescued = re !== undefined && !diff.includes(DECK_DIFF);
+		stale.push(`- ${where(p)} — ${diff.join(' · ')}${rescued ? ' · 다시 셈으로 비율에 넣었다' : ''}`);
+		if (rescued) counted.push(re);
+	}
+
 	const out: string[] = [];
 	out.push('# A·B 비교');
 	out.push('');
 	out.push(
-		`플레이 ${plays.length}. 일치는 사람이 고른 그 층 상태에서 엔진 1위와 같은가다. ` +
-			'기프트는 엔진과 같은 팩을 골랐을 때만 센다.',
+		`플레이 ${latest.length}${superseded > 0 ? ` · 같은 덱 · 시드의 옛 저장 ${superseded} 은 뺐다` : ''}` +
+			`${counted.length !== latest.length ? ` · 비율에 센 것 ${counted.length}` : ''}` +
+			`${opts.recomputed ? ' · 지금 세계로 다시 셈' : ''}. ` +
+			'일치는 사람이 고른 그 층 상태에서 엔진 1위와 같은가다. 기프트는 엔진과 같은 팩을 골랐을 때만 센다.',
 	);
 	out.push('');
+
+	if (opts.expected) {
+		const has = new Set(latest.map(playKey));
+		const decks = opts.expected.decks.filter((d) => !d.infeasible);
+		const missing = decks
+			.map((d) => ({ key: d.key, seeds: opts.expected!.seeds.filter((s) => !has.has(`${d.key}:${s}`)) }))
+			.filter((d) => d.seeds.length > 0);
+		const total = decks.length * opts.expected.seeds.length;
+		out.push(`## 미플레이 ${missing.reduce((n, d) => n + d.seeds.length, 0)}/${total}`);
+		out.push('');
+		out.push(...(missing.length > 0 ? missing.map((d) => `- ${d.key}: 시드 ${d.seeds.join(' · ')}`) : ['없음']));
+		out.push('');
+	}
+	if (stale.length > 0) {
+		out.push('## 지금과 meta 가 다른 플레이 — 비율에서 뺐다');
+		out.push('');
+		out.push(...stale);
+		out.push('');
+	}
+	if (failed.length > 0) {
+		out.push('## 다시 셈 실패 — 비율에서 뺐다');
+		out.push('');
+		out.push(...failed);
+		out.push('');
+	}
+
 	const byDeck = new Map<string, SavedPlay[]>();
-	for (const p of plays) {
+	for (const p of counted) {
 		const list = byDeck.get(p.comparison.deckKey) ?? [];
 		list.push(p);
 		byDeck.set(p.comparison.deckKey, list);
 	}
 	const keys = [...byDeck.keys()].sort();
 	for (const key of keys) {
-		const list = byDeck
-			.get(key)!
-			.slice()
-			.sort((x, y) => x.comparison.seed - y.comparison.seed || (x.run.createdAt ?? '').localeCompare(y.run.createdAt ?? ''));
+		const list = byDeck.get(key)!.slice().sort((x, y) => x.comparison.seed - y.comparison.seed);
 		const all = list.flatMap((p) => p.comparison.floors);
-		const packOf = all.filter((f) => f.offeredPacks.length > 0);
+		const packOf = all.filter((f) => packMatchOf(f) !== null);
 		const giftOf = all.flatMap((f) => f.gifts).filter((r) => r.match !== null);
 		out.push(`## ${key}`);
 		out.push('');
 		out.push(
-			`플레이 ${list.length} · 팩 ${pct(packOf.filter((f) => f.packMatch).length, packOf.length)} · ` +
+			`플레이 ${list.length} · 팩 ${pct(packOf.filter((f) => packMatchOf(f) === true).length, packOf.length)} · ` +
 				`기프트 ${pct(giftOf.filter((r) => r.match).length, giftOf.length)}`,
 		);
 		out.push('');
@@ -270,12 +394,12 @@ export function compareMarkdown(plays: ReadonlyArray<SavedPlay>): string {
 		const floorNos = [...new Set(all.map((f) => f.floor))].sort((x, y) => x - y);
 		for (const n of floorNos) {
 			const at = all.filter((f) => f.floor === n);
-			const p = at.filter((f) => f.offeredPacks.length > 0);
+			const p = at.filter((f) => packMatchOf(f) !== null);
 			const g = at.flatMap((f) => f.gifts).filter((r) => r.match !== null);
 			out.push(
 				row([
 					String(n),
-					p.length === 0 ? '—' : `${p.filter((f) => f.packMatch).length}/${p.length}`,
+					p.length === 0 ? '—' : `${p.filter((f) => packMatchOf(f) === true).length}/${p.length}`,
 					g.length === 0 ? '—' : `${g.filter((r) => r.match).length}/${g.length}`,
 				]),
 			);
@@ -288,7 +412,7 @@ export function compareMarkdown(plays: ReadonlyArray<SavedPlay>): string {
 			const name = namer(p);
 			for (const f of p.comparison.floors) {
 				const why = f.mine.note ? ` · 이유: ${f.mine.note}` : ' · 이유 없음';
-				if (f.offeredPacks.length > 0 && !f.packMatch) {
+				if (packMatchOf(f) === false) {
 					lines.push(
 						`- 시드 ${p.comparison.seed} · ${f.floor}층 · 팩: 내 선택 ${name(f.mine.pack)} — 엔진 1위 ${name(f.engineAtMine.pack?.packId ?? null)}${why}`,
 					);

@@ -35,6 +35,20 @@ test('세계: 합성 결과물 · 이름 · 결정성', DB, () => {
 	assert.ok(world!.identities.some((i) => /^「.+ .+」$/.test(i.name)));
 });
 
+test('세계: 기프트 효과 글 — 도감 상세와 같은 0단계 desc, 서식 태그 없음 · 던전 버전', DB, () => {
+	const ids = [...world!.gifts.keys(), ...world!.fusionResults];
+	const have = ids.filter((id) => world!.giftEffects.has(id));
+	// 거의 전부 글이 있다(desc 가 비는 기프트만 빠진다)
+	assert.ok(have.length >= ids.length * 0.95, `${have.length}/${ids.length}`);
+	for (const id of have) {
+		const t = world!.giftEffects.get(id)!;
+		assert.ok(t.length > 0 && !/<\/?[a-zA-Z][^<>]*>/.test(t), id);
+	}
+	// 9066 네뷸라이저 — 한국어 글
+	assert.match(world!.giftEffects.get('9066') ?? '', /호흡/);
+	assert.match(world!.dungeonVersion, /^MD\d+$/);
+});
+
 test('세계: 인격 tag 는 KEYWORDS 순이다', DB, () => {
 	for (const i of world!.identities) {
 		const idx = i.tag.map((k) => KEYWORDS.indexOf(k));
@@ -55,6 +69,8 @@ test('세계: 두 번 적재하면 같은 구조다', DB, async () => {
 			fusionResults: [...w.fusionResults].sort(),
 			resultKeyword: [...w.resultKeyword],
 			resultNames: [...w.resultNames],
+			giftEffects: [...w.giftEffects],
+			dungeonVersion: w.dungeonVersion,
 			identities: w.identities,
 			recipes: w.data.recipes,
 		});
