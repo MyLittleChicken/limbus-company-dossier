@@ -4,7 +4,7 @@
  * **브라우저에서도 돈다.** 서버 모듈(DB · 엔진)을 끌어오지 않는다 — 타입만 가져온다.
  * 화면 밖에서 시험할 수 있게 `localStorage` 대신 `StorageLike` 를 받는다.
  */
-import type { Comparison, PlayChoice } from './compare';
+import type { Comparison, FloorCompare, PlayChoice } from './compare';
 import type { GiftCard } from './play-api';
 
 // 런 모형이 바뀌어(0층 · 층당 보상 3회) 옛 진행과 꼴이 다르다 — 키를 갈아 옛 것을 읽지 않는다
@@ -82,11 +82,17 @@ export function writeStored(storage: StorageLike, key: string, d: Stored): 'writ
 
 export type RunStatus = { kind: 'none' } | { kind: 'progress'; floor: number } | { kind: 'saved' };
 
-/** 진행 → 상태. `floor` 는 들어선 층(0 = 시작 기프트만) */
+/**
+ * 진행 → 상태. `floor` 는 지금 고르는 층 — 마지막 선택이 팩을 고른 층이면 그 층(보상 중),
+ * 시작 기프트 · 팩 후보가 없던 층이면 다음 층이다. 시작 기프트를 고르던 중이면 0.
+ */
 export function statusOf(d: Stored | null): RunStatus {
 	if (!d || isEmptyStored(d)) return { kind: 'none' };
 	if (d.saved) return { kind: 'saved' };
-	return { kind: 'progress', floor: Math.max(0, d.choices.length - 1) };
+	const n = d.choices.length;
+	if (n === 0) return { kind: 'progress', floor: 0 };
+	const last = d.choices[n - 1]!;
+	return { kind: 'progress', floor: n === 1 || last.pack === null ? n : n - 1 };
 }
 
 export function statusLabel(s: RunStatus, floors: number): string {
@@ -226,4 +232,30 @@ export function sortPool(gifts: readonly GiftCard[]): GiftCard[] {
 /** 보유 중 덱 키워드별 수 — 「진동 기프트 6」. 덱 키워드 순서 그대로, 0 도 낸다 */
 export function keywordTally(held: readonly GiftCard[], deckKeywords: readonly string[]): Array<{ name: string; count: number }> {
 	return deckKeywords.map((name) => ({ name, count: held.filter((g) => g.keyword === name).length }));
+}
+
+// ── 이유 · 비교 ──────────────────────────────────────────────
+
+/** 한 층의 이유에 새 이유를 잇는다 — 시작 · 팩 · 보상 회마다 적어도 앞 것을 덮지 않는다 */
+export function appendNote(prev: string | undefined, next: string | undefined): string | undefined {
+	const n = next?.trim();
+	if (!n) return prev;
+	return prev ? `${prev} / ${n}` : n;
+}
+
+/** 팩 일치 — 옛 저장은 후보가 없던 층도 boolean 이었다. 후보가 없으면 null 로 본다 */
+export function packMatchOf(f: FloorCompare): boolean | null {
+	return f.offeredPacks.length === 0 ? null : f.packMatch;
+}
+
+/** 어긋난 자리 한 줄 목록 — 「시작 기프트」 · 「3층 팩」 · 「5층 보상 2」 */
+export function mismatches(c: Pick<Comparison, 'floors'>): string[] {
+	const out: string[] = [];
+	for (const f of c.floors) {
+		if (packMatchOf(f) === false) out.push(`${f.floor}층 팩`);
+		for (const r of f.gifts) {
+			if (r.match === false) out.push(f.floor === 0 ? '시작 기프트' : `${f.floor}층 보상 ${r.round + 1}`);
+		}
+	}
+	return out;
 }

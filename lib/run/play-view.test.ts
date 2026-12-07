@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import type { GiftCard } from './play-api';
 import type { PlayChoice } from './compare';
 import {
+	appendNote,
 	isEmptyStored,
+	mismatches,
 	keywordTally,
 	nextUnplayed,
 	packSummary,
@@ -81,8 +83,12 @@ test('writeStored — 비면 남아 있던 키를 지운다(1층에서 되돌린
 test('statusOf · statusLabel — 미플레이 · 진행 n/15 · 저장됨', () => {
 	assert.equal(statusLabel(statusOf(null), 15), '미플레이');
 	assert.equal(statusLabel(statusOf({ choices: [] }), 15), '미플레이');
-	assert.equal(statusLabel(statusOf({ choices: [{ pack: null, gifts: ['g'] }] }), 15), '진행 0/15');
-	assert.equal(statusLabel(statusOf({ choices: [{ pack: null, gifts: ['g'] }, { pack: 'P' }, { pack: 'Q' }] }), 15), '진행 2/15');
+	// 시작 기프트를 짚기만 했다 → 0층 · 시작 기프트를 골랐다 → 1층 팩
+	assert.equal(statusLabel(statusOf({ choices: [], draft: { gift: 'g' } }), 15), '진행 0/15');
+	assert.equal(statusLabel(statusOf({ choices: [{ pack: null, gifts: ['g'] }] }), 15), '진행 1/15');
+	// 2층 팩을 골라 보상 중 → 2층 · 2층이 「후보 없음」으로 끝났다 → 3층
+	assert.equal(statusLabel(statusOf({ choices: [{ pack: null, gifts: ['g'] }, { pack: 'P' }, { pack: 'Q', gifts: ['a'] }] }), 15), '진행 2/15');
+	assert.equal(statusLabel(statusOf({ choices: [{ pack: null, gifts: ['g'] }, { pack: 'P' }, { pack: null }] }), 15), '진행 3/15');
 	const saved = { path: 'x', comparison: {} as never, names: {} };
 	assert.equal(statusLabel(statusOf({ choices: [{ pack: null }], saved }), 15), '저장됨');
 });
@@ -94,7 +100,7 @@ test('scanStatuses — 덱 × 시드 전부, 없는 키는 미플레이', () => 
 		'other-key': 'x',
 	});
 	const st = scanStatuses(s, [{ key: 'A' }, { key: 'B' }], [1, 2]);
-	assert.deepEqual(st[statusKey('A', 1)], { kind: 'progress', floor: 1 });
+	assert.deepEqual(st[statusKey('A', 1)], { kind: 'progress', floor: 1 }); // 1층 팩을 골라 보상 중
 	assert.deepEqual(st[statusKey('A', 2)], { kind: 'none' });
 	assert.deepEqual(st[statusKey('B', 2)], { kind: 'saved' });
 	assert.equal(Object.keys(st).length, 4);
@@ -199,4 +205,32 @@ test('keywordTally — 덱 키워드마다 보유 수, 0 도 낸다', () => {
 		{ name: '진동', count: 2 },
 		{ name: '파열', count: 0 },
 	]);
+});
+
+test('appendNote — 한 층의 이유는 「 / 」로 이어 붙는다(앞 회 이유를 덮지 않는다)', () => {
+	assert.equal(appendNote(undefined, '  '), undefined);
+	assert.equal(appendNote(undefined, ' 전용 '), '전용');
+	assert.equal(appendNote('전용', ''), '전용');
+	assert.equal(appendNote('전용', '합성 재료'), '전용 / 합성 재료');
+});
+
+test('mismatches — 어긋난 층 · 회 한 줄 목록(옛 저장의 0층 packMatch 는 안 센다)', () => {
+	const floor = (n: number, packMatch: boolean | null, offeredPacks: string[], gifts: Array<boolean | null>) => ({
+		floor: n,
+		offeredPacks,
+		mine: { pack: null },
+		engineAtMine: { pack: null },
+		aPath: { pack: null },
+		packMatch,
+		gifts: gifts.map((match, round) => ({ round, offered: ['x'], mine: null, engine: null, aPath: null, match })),
+	});
+	const c = {
+		floors: [
+			floor(0, false, [], [false]),
+			floor(1, true, ['P'], [true, false, null]),
+			floor(2, null, [], []),
+			floor(3, false, ['P', 'Q'], [null, null, null]),
+		],
+	};
+	assert.deepEqual(mismatches(c as never), ['시작 기프트', '1층 보상 2', '3층 팩']);
 });

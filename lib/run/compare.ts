@@ -26,6 +26,7 @@ import {
 } from './run';
 import type { Deck } from './deck';
 import type { PlayMeta } from './play-meta';
+import { packMatchOf } from './play-view';
 import type { World } from './world';
 
 /**
@@ -224,10 +225,7 @@ export interface SavedPlay {
 	meta?: PlayMeta;
 }
 
-/** 팩 일치 — 옛 저장은 후보가 없던 층도 boolean 이었다. 후보가 없으면 null 로 본다 */
-export function packMatchOf(f: FloorCompare): boolean | null {
-	return f.offeredPacks.length === 0 ? null : f.packMatch;
-}
+export { packMatchOf };
 
 const playKey = (p: SavedPlay) => `${p.comparison.deckKey}:${p.comparison.seed}`;
 const createdOf = (p: SavedPlay) => p.run.createdAt ?? '';
