@@ -15,7 +15,8 @@
  * 그리고 **키워드 판정**을 하나 더 얹는다 — 축 키워드(화상 … 충전)가 붙은 기프트는
  * 덱 키워드면 켜짐 · 덱 밖이지만 출격에 공급이 있으면 가능 · 공급 0 이면 꺼짐.
  * 최종 켜짐 = min(절 판정, 키워드 판정). 키워드 없는 기프트는 절 판정 그대로다.
- * 보유자 한정이 아닌 키워드 기프트(`UNIVERSAL_KEYWORD_GIFTS`)는 키워드 판정에서 뺀다.
+ * 보유자 한정이 아닌 키워드 기프트(`UNIVERSAL_KEYWORD_GIFTS`)는 키워드 판정에서 빼고, 절 조건
+ * 데이터가 없으면 켜짐으로 본다(덱과 무관하게 쓰인다).
  *
  * 절 판정에 조건이 하나도 없으면(「발동 조건 데이터 없음」) 키워드 판정이 정한다 —
  * 덱 키워드 기프트를 데이터가 비었다는 까닭으로 반(×0.5)으로 깎지 않는다.
@@ -166,6 +167,9 @@ export function keywordFire(deck: Deck, supply: AxisSupply, giftId: string, keyw
 export function runFireOf(world: World, deck: Deck, supply: AxisSupply, giftId: string, keywordId: string | null): RunFire {
 	const c = clauseOf(world, deck, giftId);
 	const keyword = keywordFire(deck, supply, giftId, keywordId);
-	const fire = c.clause === 'nodata' ? (keyword ?? 'possible') : minFire(c.clause, keyword ?? 'on');
+	// 조건 데이터가 없으면 키워드가 정한다. 보유자 한정 아닌 키워드 기프트는 덱과 무관하게 쓰이므로
+	// 켜짐이다 — 키워드 판정을 뺀 탓에 「가능」(×0.5)으로 떨어지면 제 키워드 덱에서도 반으로 깎인다
+	const nodata = giftId in UNIVERSAL_KEYWORD_GIFTS ? 'on' : (keyword ?? 'possible');
+	const fire = c.clause === 'nodata' ? nodata : minFire(c.clause, keyword ?? 'on');
 	return { fire, keyword, ...c };
 }

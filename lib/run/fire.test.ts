@@ -87,12 +87,19 @@ test('런 켜짐: 키워드 판정 — 덱 키워드 켜짐 · 덱 밖 공급 �
 	assert.equal(f.fire, 'possible');
 });
 
-test('런 켜짐: 보유자 한정이 아닌 키워드 기프트(네뷸라이저 등)는 키워드 판정에서 뺀다', () => {
+test('런 켜짐: 보유자 한정이 아닌 키워드 기프트(네뷸라이저 등)는 키워드 판정에서 빼고, 조건 데이터가 없으면 켜짐', () => {
 	const w = fakeWorld();
 	const deck = fakeDeck(w);
+	// 덱 밖(호흡 공급 0)이어도 · 제 키워드 덱이어도 켜짐 — 범용이라 ×0.5 로 깎지 않는다
 	const f = runFireOf(w, deck, axisSupplyOf([], 7), '9066', 'Breath');
 	assert.equal(f.keyword, null);
-	assert.equal(f.fire, 'possible');
+	assert.equal(f.clause, 'nodata');
+	assert.equal(f.fire, 'on');
+	const breath = { ...deck, keywords: ['BREATH' as const] };
+	assert.equal(runFireOf(w, breath, axisSupplyOf([], 7), '9070', 'Breath').fire, 'on');
+	// 절 조건이 있으면 절이 정한다(키워드 판정만 빠진다)
+	withGift(w, '9056', 'Breath', [cond('9056', 'axis', 'LACERATION')]);
+	assert.equal(runFireOf(w, deck, supply, '9056', 'Breath').fire, 'off');
 });
 
 // ── 실 DB ─────────────────────────────────────────────────
@@ -113,7 +120,8 @@ test('런 켜짐(실 DB): 보유자 한정 아닌 키워드 기프트 id 는 이
 		});
 		for (const [id, g] of world.gifts) {
 			const f = runFireOf(world, deck, axisSupply, id, g.keywordId);
-			if (f.fire !== 'on' || f.keyword === 'on') continue;
+			// 덱 키워드라 켜짐 · 보유자 한정 아닌 키워드 기프트(데이터 없음 → 켜짐)는 자리 조건 탓이 아니다
+			if (f.fire !== 'on' || f.keyword === 'on' || (id in UNIVERSAL_KEYWORD_GIFTS && f.clause === 'nodata')) continue;
 			assert.ok(f.reasons.some((r) => r.verdict === 'satisfied'), `${deck.key} ${id} ${g.name} 자리 조건만으로 켜짐`);
 		}
 	}

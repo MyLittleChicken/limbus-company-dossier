@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { AbilityCond } from '@/lib/engine/v2/ability';
 import { fakeDeck, fakeWorld } from './fake-world';
-import { expectedBest, rankGiftOffers, rankPackOffers } from './rank';
+import { compareRanked, expectedBest, margin, rankGiftOffers, rankPackOffers, scoreBand, type Ranked } from './rank';
 import { RULES } from './rules';
 
 test('expectedBest — 뽑기 k 번 최댓값의 기댓값(복원 근사)', () => {
@@ -56,6 +56,8 @@ test('팩 점수 = 보상 후보 3개 중 최고 기프트 점수의 기댓값(�
 	// P6 은 진동 g4 가 있다 — 진동 기프트 수와 기대 최고를 적는다
 	const p6 = r.find((p) => p.packId === 'P6')!;
 	assert.ok(p6.why.some((s) => /^진동 기프트 1\/3 · 기대 최고 \d\.\d\d$/.test(s)), p6.why.join(' · '));
+	// 덱 키워드 몫은 뽑기 무게로 — 3/(3+1+1) 을 세 번: 1 − 0.4³ = 94%
+	assert.ok(p6.why.includes('보상 후보에 덱 키워드가 낄 확률 94%'), p6.why.join(' · '));
 	// P7(범용 · EX)은 덱 키워드가 없다
 	const p7 = r.find((p) => p.packId === 'P7')!;
 	assert.ok(['덱 키워드 기프트 없음 — 등급으로 차선', '팩 풀이 사실상 같음'].includes(p7.why[0]!), p7.why[0]);
@@ -124,4 +126,32 @@ test('근거: 축 조건은 공급 층을 이름에 넣는다 — 「진동 인�
 	assert.ok(text.includes('진동 적합(인격 5/7)'), text);
 	assert.ok(text.includes('진동 스킬 3명(≥1)'), text);
 	assert.ok(!/진동 출격 \d/.test(text), text);
+});
+
+test('순서: 점수 0.001 칸이 같으면 다음 키가 순서를 정하고, 근거는 그 키를 댄다', () => {
+	const pack = (name: string, score: number, share: number, id: string): Ranked => ({
+		name, score, keys: [['점수', scoreBand(score)], ['덱 키워드 비율', share], ['평균 값', 0.3], ['기프트 수', 70], ['id 순', id]],
+	});
+	// 실측 1/BREATH+CHARGE 11층 꼴 — 날 점수는 A 가 크지만 같은 칸이라 덱 키워드 비율이 B 를 앞세운다
+	const a = pack('팩A', 0.32002852, 0.2, '1');
+	const b = pack('팩B', 0.319976817, 0.3, '2');
+	const list = [a, b].sort(compareRanked);
+	assert.deepEqual(list.map((x) => x.name), ['팩B', '팩A']);
+	assert.equal(margin(0, list), '2위 팩A와 사실상 동점 — 덱 키워드 비율로 갈림');
+	assert.equal(margin(1, list), '1위 팩B와 사실상 동점 — 덱 키워드 비율로 갈림');
+	// 칸이 다르면 점수가 정하고 차를 적는다(0.001 미만이면 넷째 자리)
+	const c = pack('팩C', 0.3196, 0.1, '3');
+	const d = pack('팩D', 0.3194, 0.9, '4');
+	const cd = [d, c].sort(compareRanked);
+	assert.deepEqual(cd.map((x) => x.name), ['팩C', '팩D']);
+	assert.equal(margin(0, cd), '2위 팩D보다 +0.0002');
+});
+
+test('순서: 1e-9 자름을 넘어온 미세한 차(0.108843538 · 0.108843537)는 동점 키가 가른다', () => {
+	const gift = (name: string, score: number, fit: number, id: string): Ranked => ({
+		name, score, keys: [['점수', scoreBand(score)], ['덱 키워드 적합', fit], ['값', 0.2], ['id 순', id]],
+	});
+	const list = [gift('가', 0.108843538, 0, '1'), gift('나', 0.108843537, 0.4, '2')].sort(compareRanked);
+	assert.deepEqual(list.map((x) => x.name), ['나', '가']);
+	assert.equal(margin(0, list), '2위 가와 사실상 동점 — 덱 키워드 적합으로 갈림');
 });

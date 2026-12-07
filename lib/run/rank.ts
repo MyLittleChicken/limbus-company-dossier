@@ -9,9 +9,9 @@
  *   팩 점수     = 그 팩의 보상 후보 3개 중 최고 기프트 점수의 **기댓값** — 덱 키워드 무게 ×3 의
  *                 뽑기 분포(복원 추출 근사). 꺼진 기프트는 값 0 으로 분포에 남는다
  *
- * **점수는 만들 때 한 번 1e-9 로 자른다**(동점 키 포함). 부동소수 끝자리로 순위가 갈리면
- * 사람이 읽는 「동점」과 기계의 순서가 어긋난다. 동점은 덱 키워드 적합 → 값 → id 순으로 가르고,
- * 차가 0.001 미만이면 「사실상 동점」이라 쓰고 무엇으로 갈랐는지 적는다.
+ * **점수는 만들 때 한 번 1e-9 로 자른다**(동점 키 포함). 순위는 점수의 0.001 칸(`scoreBand`)으로
+ * 먼저 가르고, 칸이 같으면 덱 키워드 적합 → 값 → id(팩은 덱 키워드 비율 → 평균 값 → 기프트 수 → id)
+ * 순이다. 칸이 같을 때만 「사실상 동점 — (실제로 가른 키)로 갈림」이라 쓴다.
  *
  * **근거 문장이 이 파일의 산출물이다.** 사람(전문가)이 자기 판단과 견주어 읽는다 — 첫 줄은 한 줄
  * 판정(「덱 키워드 핵심」 · 「팩 풀이 사실상 같음」 …), 이어 수를 붙인 근거, 점수식은 맨 끝 괄호다.
@@ -22,7 +22,7 @@ import { rankPacksPure, type RankedGift } from '@/lib/engine/v2/pack-rank';
 import { fitOf, valueOf, type AxisSupply } from '@/lib/engine/v2/score';
 import type { Deck } from './deck';
 import { runFireOf, type Fire, type RunFire, type RunReason } from './fire';
-import { giftPool, giftWeight } from './offers';
+import { giftPool, giftWeight, isDeckKeyword } from './offers';
 import { KEYWORDS, KEYWORD_KO, RULES, UNIVERSAL_KEYWORD_GIFTS, type Keyword } from './rules';
 import type { World } from './world';
 
@@ -155,7 +155,7 @@ function fireText(rf: RunFire): string {
 	// 같은 문장은 한 번만(강화 절이 원 절과 같은 조건을 되풀이한다)
 	const pick = (rs: RunReason[]) => [...new Set(rs.map(reasonText))].slice(0, 2).join(' · ');
 	const parts: string[] = [];
-	if (rf.clause === 'nodata') parts.push('발동 조건 데이터 없음');
+	if (rf.clause === 'nodata') parts.push(rf.keyword === null && rf.fire === 'on' ? '발동 조건 데이터 없음 · 보유자 한정 아님' : '발동 조건 데이터 없음');
 	else if (rf.clause === 'on') parts.push(pick(rf.reasons));
 	else if (rf.clause === 'off') {
 		const dead = rf.reasons.filter((r) => r.verdict === 'unsatisfied');
@@ -307,10 +307,6 @@ class Scorer {
 	}
 }
 
-/** 점수 → 덱 키워드 적합 → 값 → id */
-const byScore = (a: Scored, b: Scored) =>
-	b.score - a.score || b.deckFit - a.deckFit || b.value - a.value || byId(a.g.id, b.g.id);
-
 // ── 차 ────────────────────────────────────────────────────────
 
 /** 받침이 있으면 「과」, 없으면 「와」. 끝 글자가 한글도 숫자도 아니면 「와」 */
@@ -333,14 +329,33 @@ function ro(word: string): string {
 	return '로';
 }
 
-/** 차가 이보다 작으면 「사실상 동점」 */
-const TIE = 0.001;
+/**
+ * 점수의 0.001 칸. **순위는 이 칸으로 먼저 가른다** — 칸이 같으면(「사실상 동점」) 그다음 키
+ * (덱 키워드 적합 → 값 → id …)가 순서를 정한다. 그래야 근거가 이름 대는 키가 실제로 순서를 정한
+ * 키다. 날 점수로 먼저 가르면 0.32003 과 0.31998 이 점수로 갈렸는데 근거는 다른 키를 댄다.
+ */
+export const scoreBand = (x: number) => Math.round(x * 1e3);
 
-interface Ranked {
+export interface Ranked {
 	name: string;
 	score: number;
-	/** 동점 키 — 앞에서부터 본다. `[라벨, 값]`, 값이 큰 쪽이 앞선다(id 는 작은 쪽) */
+	/**
+	 * 순서 키 — 앞에서부터 본다. `[라벨, 값]`. 첫 키는 늘 `['점수', scoreBand(score)]` 다.
+	 * 수는 큰 쪽이, 문자열(id)은 작은 쪽이 앞선다. **정렬과 근거가 같은 키를 쓴다.**
+	 */
 	keys: Array<[string, number | string]>;
+}
+
+/** 순서 — 키를 앞에서부터 */
+export function compareRanked(a: Ranked, b: Ranked): number {
+	for (let i = 0; i < a.keys.length; i++) {
+		const x = a.keys[i]![1];
+		const y = b.keys[i]?.[1];
+		if (x === y || y === undefined) continue;
+		if (typeof x === 'number' && typeof y === 'number') return y - x;
+		return String(x) < String(y) ? -1 : 1;
+	}
+	return 0;
 }
 
 /** 두 항목을 처음 가른 키의 라벨 */
@@ -353,20 +368,37 @@ function decider(a: Ranked, b: Ranked): string {
 }
 
 /**
- * 1위는 2위와의 차, 나머지는 1위와의 차. 0.001 미만이면 「사실상 동점」과 가른 키,
- * 소수 둘째 자리로 안 갈리면 셋째 자리까지.
+ * 1위는 2위와의 차, 나머지는 1위와의 차. 점수 칸(0.001)이 같으면 「사실상 동점」과 **실제로 순서를
+ * 가른 키**. 칸이 다르면 차를 적는다 — 소수 둘째 자리로 안 갈리면 셋째, 0.001 미만이면 넷째 자리.
  */
-function margin(n: number, list: Ranked[]): string {
+export function margin(n: number, list: Ranked[]): string {
 	if (list.length === 1) return '후보 하나';
 	const me = list[n]!;
 	const other = n === 0 ? list[1]! : list[0]!;
 	const rank = n === 0 ? '2위' : '1위';
-	const d = Math.abs(me.score - other.score);
-	if (d < TIE) {
+	if (me.keys[0]![1] === other.keys[0]![1]) {
 		const key = n === 0 ? decider(me, other) : decider(other, me);
 		return `${rank} ${other.name}${wa(other.name)} 사실상 동점 — ${key}${ro(key)} 갈림`;
 	}
-	return `${rank} ${other.name}보다 ${n === 0 ? '+' : '−'}${d < 0.005 ? d.toFixed(3) : f2(d)}`;
+	const d = Math.abs(me.score - other.score);
+	return `${rank} ${other.name}보다 ${n === 0 ? '+' : '−'}${d < 0.001 ? d.toFixed(4) : d < 0.005 ? d.toFixed(3) : f2(d)}`;
+}
+
+/** 기프트의 순서 키 — 점수 칸 → 덱 키워드 적합 → 값 → id */
+function giftRanked(world: World, x: Scored): Ranked {
+	return {
+		name: giftName(world, x.g.id),
+		score: x.score,
+		keys: [['점수', scoreBand(x.score)], ['덱 키워드 적합', x.deckFit], ['값', x.value], ['id 순', x.g.id]],
+	};
+}
+
+/** 기프트를 순서대로 */
+function sortGifts(world: World, gifts: Scored[]): Scored[] {
+	return gifts
+		.map((x) => ({ x, r: giftRanked(world, x) }))
+		.sort((a, b) => compareRanked(a.r, b.r))
+		.map(({ x }) => x);
 }
 
 // ── 기프트 ────────────────────────────────────────────────────
@@ -395,12 +427,8 @@ export function rankGiftOffers(world: World, deck: Deck, held: string[], packId:
 	const ranked = rankInput(world, deck, held, [{ id: packId ?? '', giftIds: offered }]);
 	const supply = ranked.axisSupply;
 	const scorer = new Scorer(world, deck, held, supply);
-	const scored = ranked.packs[0]!.gifts.map((g) => scorer.score(g)).sort(byScore);
-	const list: Ranked[] = scored.map((x) => ({
-		name: giftName(world, x.g.id),
-		score: x.score,
-		keys: [['덱 키워드 적합', x.deckFit], ['값', x.value], ['id 순', x.g.id]],
-	}));
+	const scored = sortGifts(world, ranked.packs[0]!.gifts.map((g) => scorer.score(g)));
+	const list: Ranked[] = scored.map((x) => giftRanked(world, x));
 
 	return scored.map((s, n) => {
 		const { g } = s;
@@ -462,27 +490,27 @@ export function rankPackOffers(world: World, deck: Deck, held: string[], offered
 	const k = RULES.giftOffers;
 
 	const rows = offered.map((id) => {
-		const gifts = ranked.packs.find((p) => p.id === id)!.gifts.map((g) => scorer.score(g)).sort(byScore);
+		const gifts = sortGifts(world, ranked.packs.find((p) => p.id === id)!.gifts.map((g) => scorer.score(g)));
 		const weights = gifts.map((s) => giftWeight(world, deck.keywords, s.g.id));
 		const total = weights.reduce((a, b) => a + b, 0);
-		const own = gifts.filter((s) => deck.keywords.some((kw) => s.g.keywordId?.toUpperCase() === kw));
-		// 한 번 뽑을 때 덱 키워드가 나올 확률(무게 반영)
-		const share = total > 0 ? q((own.length * RULES.keywordWeight) / total) : 0;
+		const isOwn = gifts.map((s) => isDeckKeyword(world, deck.keywords, s.g.id));
+		const own = gifts.filter((_, n) => isOwn[n]);
+		// 한 번 뽑을 때 덱 키워드가 나올 확률 — 후보 뽑기와 같은 무게(`giftWeight`)로 센다
+		const ownWeight = weights.reduce((a, w, n) => a + (isOwn[n] ? w : 0), 0);
+		const share = total > 0 ? q(ownWeight / total) : 0;
 		const mean = gifts.length > 0 ? q(gifts.reduce((a, s) => a + s.value, 0) / gifts.length) : 0;
 		const score = q(expectedBest(gifts.map((s, n) => ({ score: s.score, weight: weights[n]! })), k));
 		const noData = (world.packGifts.get(id)?.length ?? 0) === 0;
 		return { id, name: world.packNames.get(id) ?? id, gifts, own, share, mean, score, noData };
 	});
-	// 점수 → 덱 키워드 비율 → 평균 값 → 집을 기프트 수 → id. 데이터 없는 팩은 점수 0 · 키 0 이라 뒤로 간다
-	rows.sort(
-		(a, b) =>
-			b.score - a.score || b.share - a.share || b.mean - a.mean || b.gifts.length - a.gifts.length || byId(a.id, b.id),
-	);
-	const list: Ranked[] = rows.map((r) => ({
+	// 점수 칸 → 덱 키워드 비율 → 평균 값 → 집을 기프트 수 → id. 데이터 없는 팩은 점수 0 · 키 0 이라 뒤로 간다
+	const rankedOf = (r: (typeof rows)[number]): Ranked => ({
 		name: r.name,
 		score: r.score,
-		keys: [['덱 키워드 비율', r.share], ['평균 값', r.mean], ['기프트 수', r.gifts.length], ['id 순', r.id]],
-	}));
+		keys: [['점수', scoreBand(r.score)], ['덱 키워드 비율', r.share], ['평균 값', r.mean], ['기프트 수', r.gifts.length], ['id 순', r.id]],
+	});
+	rows.sort((a, b) => compareRanked(rankedOf(a), rankedOf(b)));
+	const list: Ranked[] = rows.map(rankedOf);
 	const top = rows[0]!.score;
 
 	return rows.map((r, n) => {
@@ -499,7 +527,7 @@ export function rankPackOffers(world: World, deck: Deck, held: string[], offered
 			return { packId: r.id, name: r.name, score: r.score, why };
 		}
 		// 첫 줄 — 한 줄 판정
-		const close = rows.length > 1 && (n === 0 ? top - rows[1]!.score : top - r.score) < SAME_POOL;
+		const close = rows.length > 1 && Math.abs(n === 0 ? top - rows[1]!.score : top - r.score) < SAME_POOL;
 		const best = r.gifts[0]!;
 		if (close) why.push('팩 풀이 사실상 같음');
 		else if (r.own.length === 0) why.push('덱 키워드 기프트 없음 — 등급으로 차선');
