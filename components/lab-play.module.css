@@ -29,6 +29,7 @@
 .packCard {
 	display: flex;
 	flex-direction: column;
+	align-items: stretch;
 	gap: 8px;
 	background: var(--surface-1);
 	border: 1px solid var(--line);
@@ -39,6 +40,7 @@
 .giftCard {
 	display: flex;
 	flex-direction: column;
+	align-items: stretch;
 	gap: 6px;
 	text-align: left;
 	background: var(--surface-1);
@@ -138,4 +140,90 @@
 .miss {
 	color: var(--alert);
 	font-weight: var(--fw-medium);
+}
+
+/* ── W2: 카드 · 요약 · 보유 · 비교 ── */
+.cardHead {
+	display: flex;
+	align-items: baseline;
+	gap: var(--gap-sm);
+}
+.cardMeta {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--sp-3);
+}
+.kbd {
+	font-family: var(--font-mono);
+	font-size: var(--fs-tiny);
+	color: var(--ink-muted);
+	border: 1px solid var(--line);
+	padding: 0 var(--sp-2);
+	line-height: 1.5;
+}
+.effect {
+	color: var(--ink-dim);
+	font-size: var(--fs-xs);
+	line-height: var(--lh-base);
+	white-space: pre-line;
+}
+.giftCard:disabled {
+	cursor: progress;
+	opacity: 0.6;
+}
+.giftCard[data-deck] {
+	border-color: var(--line-strong);
+}
+.packCard[data-pressed] {
+	border-color: var(--line-active);
+	box-shadow: 0 0 0 1px var(--accent);
+}
+.summary,
+.tally {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--sp-2);
+	margin: 0;
+}
+.tally {
+	margin-bottom: var(--sp-5);
+}
+.pool li {
+	display: grid;
+	gap: 2px;
+}
+.fusions {
+	list-style: none;
+	margin: 0 0 var(--sp-5);
+	padding: 0;
+	display: grid;
+	gap: 4px;
+	font-size: var(--fs-sm);
+}
+.held li[data-deck] {
+	color: var(--ink-gold);
+}
+.floorNote {
+	color: var(--ink-dim);
+}
+.confirm {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--gap-sm);
+	font-size: var(--fs-xs);
+	color: var(--alert);
+}
+.danger {
+	border-color: var(--alert);
+	color: var(--alert);
+}
+.missLine {
+	font-size: var(--fs-sm);
+}
+.table tr[data-miss] > td {
+	background: color-mix(in srgb, var(--alert) 7%, transparent);
+}
+.actions > :only-child {
+	margin-left: auto;
 }
