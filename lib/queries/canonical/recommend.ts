@@ -3,13 +3,12 @@ import type { $Enums } from '@/src/v2/generated/client';
 import { canonical } from '@/lib/db-canonical';
 import { giftIcon, identityImage, packIcon } from '@/lib/assets';
 import { loadEngineData, type EngineData } from '@/lib/engine/v2/load';
-import { Profile } from '@/lib/engine/v2/profile';
 import { evaluateGifts } from '@/lib/engine/v2/evaluate';
 import { chain } from '@/lib/engine/v2/chain';
 import type { GiftVerdict, Squad } from '@/lib/engine/v2/types';
 import { localeRows, nameOf } from './locale';
 import { floorRangeCovers } from './floor-range';
-import { axisSupplyOf, fitOf, fusionOf, scorePack, type ScoreGift } from '@/lib/engine/v2/score';
+import { rankPacksPure } from '@/lib/engine/v2/pack-rank';
 
 /**
  * 화면이 쓰는 추천 질의.
@@ -209,7 +208,6 @@ export async function recommendForSquadDetailed(
 	chainDepth: Map<string, number>;
 }> {
 	const { squad, floor, difficulty } = input;
-	const field = squad.field;
 	// id 는 문자열로 받는다 — 엔진 표기와 같다. 숫자로 되돌려 세지 않는다
 	const identityIds = squad.roster.map((s) => s.identityId);
 
@@ -218,9 +216,7 @@ export async function recommendForSquadDetailed(
 	// gift_held 게이트를 판정하려면 보유 기프트가 필요하다. chain() 에 넘기는
 	// 것과 같은 값이다 — 둘이 갈리면 「켜진다」가 두 가지 답을 낸다
 	const heldGiftIds = input.heldGiftIds;
-	const profile = new Profile(squad, data.capabilities, heldGiftIds);
-	// 판정과 연쇄는 `judgeGifts` 가 한다 — MCP `check_gifts` 와 같은 길이다.
-	// `profile` 은 아래 축 공급 셈이 계속 쓰므로 남는다
+	// 판정과 연쇄는 `judgeGifts` 가 한다 — MCP `check_gifts` 와 같은 길이다
 	const { verdicts: byGift, chainDepth: depthByGift } = await judgeGifts({ squad, heldGiftIds, data });
 
 	// 층 후보 팩. floor_pack 을 난이도로만 좁히고 구간은 코드로 편다
@@ -257,20 +253,7 @@ export async function recommendForSquadDetailed(
 	});
 	const exclusiveSet = new Set(exclusiveRows.map((r) => `${r.giftId}|${r.packId}`));
 
-	// 축 공급을 먼저 접는다 — 팩마다 다시 세지 않는다
-	const supplyRows = [...new Set(data.capabilities.map((c) => `${c.refKind}|${c.refId}`))]
-		.map((k) => {
-			const [refKind = '', refId = ''] = k.split('|');
-			return { refKind, refId, count: profile.count(refKind, refId) };
-		})
-		.filter((s) => s.count > 0)
-		.sort((a, b) => b.count - a.count || a.refId.localeCompare(b.refId));
-	// 분모는 출격 인원 — 덱과 무관한 고정된 자다(설계 §4.3). 최댓값 정규화는 회귀다
-	const axisSupply = axisSupplyOf(supplyRows, field.length);
-	// 문자열 id 로 통일해 둔다 — 점수 재료(scoreInput)와 합성 셈(fusionOf) 양쪽이 쓴다
-	const ownedSet = new Set(heldGiftIds);
-
-	// 합성 결과물의 적합도. **결과물은 팩 밖에 있을 수 있다** — 합성으로만 얻는
+	// 합성 결과물의 적합도 재료. **결과물은 팩 밖에 있을 수 있다** — 합성으로만 얻는
 	// 59종은 gift_pack 에 아예 없다
 	const resultIds = [...new Set(data.recipes.map((r) => r.giftId))];
 	const resultGifts = await canonical.gift.findMany({
@@ -278,19 +261,37 @@ export async function recommendForSquadDetailed(
 		select: { id: true, keywordId: true },
 		orderBy: { id: 'asc' },
 	});
-	// 합성 도달 C 는 지금 셈 그대로다(설계 §7) — 결과물의 순수 적합도만 본다.
-	// 전용·등급 항을 여기 넣는 것은 C 의 재설계이고 이 단계 밖이다
-	const resultFit = new Map(resultGifts.map((g) => [g.id, fitOf(g.keywordId, axisSupply)]));
+	// 점수는 엔진이 센다(`pack-rank.ts`). 화면도 질의도 다시 세지 않는다
+	const ranked = rankPacksPure({
+		data,
+		squad,
+		heldGiftIds,
+		verdicts: byGift,
+		chainDepth: depthByGift,
+		packs: packRows.map((p) => ({ id: p.id, giftIds: p.gifts.map((row) => row.giftId) })),
+		gifts: new Map(
+			packRows.flatMap((p) =>
+				p.gifts.map((row) => [row.giftId, { keywordId: row.gift.keywordId, tier: row.gift.tier }] as const),
+			),
+		),
+		exclusive: exclusiveSet,
+		resultKeyword: new Map(resultGifts.map((g) => [g.id, g.keywordId])),
+	});
+	const { axisSupply, supplyRows } = ranked;
+	const packById = new Map(packRows.map((p) => [p.id, p]));
 
-	const packs: PackLine[] = packRows.map((p) => {
-		const gifts: GiftLine[] = p.gifts.map((row) => {
-			const v = byGift.get(row.giftId);
+	const packs: PackLine[] = ranked.packs.map((rp) => {
+		const p = packById.get(rp.id)!;
+		const rowById = new Map(p.gifts.map((row) => [row.giftId, row]));
+		const gifts: GiftLine[] = rp.gifts.map((g) => {
+			const row = rowById.get(g.id)!;
+			const v = g.verdict;
 			return {
-				id: Number(row.giftId),
+				id: Number(g.id),
 				name: nameOf(row.gift.stages[0]?.texts ?? [], locale)?.name ?? null,
 				icon: giftIcon(row.gift.sprite),
-				keywordId: row.gift.keywordId,
-				tier: row.gift.tier,
+				keywordId: g.keywordId,
+				tier: g.tier,
 				// 판정이 없는 기프트는 트리거가 아예 없는 것이다 — C 로 둔다
 				grade: v?.grade ?? 'C',
 				satisfied: v?.satisfied ?? 0,
@@ -298,41 +299,14 @@ export async function recommendForSquadDetailed(
 				total: v?.total ?? 0,
 				certain: v?.certain ?? 0,
 				reasons: v?.reasons ?? [],
-				chainDepth: depthByGift.get(row.giftId) ?? null,
+				chainDepth: g.chainDepth,
 				// 판정이 없는 기프트는 트리거가 아예 없는 것이라 켜질 수 있다고 본다 — 못 켠다는 증거가 없다
 				fireable: v?.fireable ?? true,
-				exclusive: exclusiveSet.has(`${row.giftId}|${p.id}`),
-				owned: ownedSet.has(row.giftId),
+				exclusive: g.exclusive,
+				owned: g.owned,
 			};
 		});
-		// 등급 · 충족 수 순. **점수가 아니라 정렬 기준이다** — 순위를 뜻하지 않는다
-		gifts.sort((a, b) => a.grade.localeCompare(b.grade) || b.satisfied - a.satisfied || a.id - b.id);
-
-		// 점수는 엔진이 센다. 화면도 질의도 다시 세지 않는다.
-		// **`gifts` 를 재료로 쓴다** — `p.gifts` 를 두 번 순회하며 `byGift` 를 다시
-		// 조회하면 같은 셈이 두 벌이 되고, 한쪽만 고쳐질 때 조용히 갈린다
-		const scoreInput: ScoreGift[] = gifts.map((g) => ({
-			keywordId: g.keywordId,
-			tier: g.tier,
-			total: g.total,
-			satisfied: g.satisfied,
-			reasons: g.reasons,
-			chainDepth: g.chainDepth,
-			owned: g.owned,
-			fireable: g.fireable,
-			exclusive: g.exclusive,
-		}));
-		// 보유 ∪ 이 팩. 「이 팩을 고르면 재료가 얼마나 모이나」를 묻는다
-		const have = new Set([...ownedSet, ...p.gifts.map((row) => row.giftId)]);
-		const fusion = fusionOf({
-			recipes: data.recipes,
-			resultFit,
-			have,
-			owned: ownedSet,
-			candidates: scoreInput.filter((g) => !g.owned && g.fireable).length,
-		});
-		const s = scorePack(scoreInput, axisSupply, fusion);
-
+		const s = rp.score;
 		return {
 			id: p.id,
 			name: nameOf(p.texts, locale)?.name ?? null,
@@ -349,12 +323,6 @@ export async function recommendForSquadDetailed(
 			gifts,
 		};
 	});
-
-	// **점수 순이다.** 순위를 못 매기는 덱이면 팩 id 순으로 둔다 — 0 점을
-	// 늘어놓은 순서가 의미 있는 것처럼 보이면 안 된다
-	packs.sort((a, b) =>
-		axisSupply.max > 0 ? b.score - a.score || a.id.localeCompare(b.id) : a.id.localeCompare(b.id),
-	);
 
 	// 덱 표시
 	const identities = await canonical.identity.findMany({
@@ -401,7 +369,7 @@ export async function recommendForSquadDetailed(
 			name: nameOf(g.stages[0]?.texts ?? [], locale)?.name ?? null,
 		})),
 		supply: supplyRows,
-		rankable: axisSupply.max > 0,
+		rankable: ranked.rankable,
 	};
 	return { recommendation, verdicts: byGift, chainDepth: depthByGift };
 }
