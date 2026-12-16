@@ -365,12 +365,14 @@ function FloorView({ step, gift, memo, onMemo }: { step: FloorStep; gift: (id: s
 					</ol>
 				</details>
 			) : null}
+			{step.granted?.length ? <p className={css.fused}>은총으로 받음: {step.granted.map(gift).join(', ')}</p> : null}
 			<ol className={css.rounds}>
 				{step.gifts.map((r, i) => {
 					const pick = r.ranking.find((g) => g.giftId === r.chosen);
 					return (
 						<li key={i}>
-							<span className="card-meta">{step.floor === 0 ? '시작' : `보상 ${i + 1}`}</span>{' '}
+							{r.kind === 'boss' ? <ShopLine shop={step.shop} gift={gift} /> : null}
+							<span className="card-meta">{KIND_KO[r.kind] ?? `보상 ${i + 1}`}{r.kind === 'reward' ? ` ${i + 1}` : ''}</span>{' '}
 							{r.offered.map((o) => (
 								<span key={o} className={o === r.chosen ? css.picked : css.offer}>
 									{gift(o)}
@@ -387,17 +389,24 @@ function FloorView({ step, gift, memo, onMemo }: { step: FloorStep; gift: (id: s
 									</ul>
 								</details>
 							) : null}
-							{r.fused?.map((f) => (
-								<p key={f.resultId} className={css.fused}>
-									합성 → {gift(f.resultId)} ← {f.consumed.map(gift).join(' + ')}
-								</p>
-							))}
 						</li>
 					);
 				})}
 			</ol>
+			{step.shop && !step.gifts.some((r) => r.kind === 'boss') ? <ShopLine shop={step.shop} gift={gift} /> : null}
 			<input className={`srch ${css.floorMemo}`} value={memo ?? ''} placeholder="이 층이 이상하면 적는다" onChange={(e) => onMemo(e.target.value)} />
 		</li>
+	);
+}
+
+const KIND_KO: Record<string, string> = { start: '시작', tier3: '3등급 고르기', reward: '보상', boss: '보스 보상' };
+
+function ShopLine({ shop, gift }: { shop: FloorStep['shop']; gift: (id: string | null) => string }) {
+	if (!shop) return null;
+	return (
+		<p className={css.fused}>
+			상점: {shop.length === 0 ? '합성 없음' : shop.map((f) => `${gift(f.resultId)} ← ${f.consumed.map(gift).join(' + ')}`).join(' · ')}
+		</p>
 	);
 }
 

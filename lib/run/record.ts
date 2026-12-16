@@ -6,7 +6,7 @@
  */
 import type { Deck, DeckResult } from './deck';
 import { giftName, keywordKo, tierKo } from './rank';
-import { KEYWORD_KO, RULES, RULES_NOTE } from './rules';
+import { KEYWORD_KO, RULES, RULES_NOTE, configLabel } from './rules';
 import type { FloorStep, RunRecord } from './run';
 import type { World } from './world';
 
@@ -35,11 +35,15 @@ function isOwn(world: World, deck: Deck, id: string): boolean {
 	return deck.keywords.some((k) => kw === k);
 }
 
-/** 층별 표의 행들 — 팩 한 행 · 보상 회마다 한 행 · 합성마다 한 행. 보유 수는 그 행을 마친 뒤 */
+/** 층별 표의 행들 — 은총으로 받음 · 팩 · 보상 회마다 · 상점(보스 보상 직전) 합성마다 한 행. 보유 수는 그 행을 마친 뒤 */
 function floorRows(world: World, s: FloorStep, heldBefore: number): string[][] {
 	const rows: string[][] = [];
 	const f = String(s.floor);
 	let held = heldBefore;
+	if (s.granted?.length) {
+		held += s.granted.length;
+		rows.push([f, '받음(은총)', '—', s.granted.map((id) => giftName(world, id)).join(', '), '은총 효과로 받음', String(held)]);
+	}
 	if (s.floor > 0) {
 		const packs =
 			s.packRanking.length > 0
@@ -51,26 +55,34 @@ function floorRows(world: World, s: FloorStep, heldBefore: number): string[][] {
 				: (s.packRanking.find((p) => p.packId === s.chosenPack)?.why.join(' · ') ?? '—');
 		rows.push([f, '팩', packs, s.chosenPack === null ? '—' : (world.packNames.get(s.chosenPack) ?? s.chosenPack), why, String(held)]);
 	}
+	const shopRows = (): void => {
+		if (!s.shop) return;
+		if (s.shop.length === 0) {
+			rows.push([f, '상점', '—', '—', '합성할 레시피 없음', String(held)]);
+			return;
+		}
+		for (const x of s.shop) {
+			held += 1 - x.consumed.length;
+			rows.push([f, '상점 합성', '—', giftName(world, x.resultId), `재료가 다 모여 합성 — ${x.consumed.map((m) => giftName(world, m)).join(' + ')} 소모(다시 안 나온다)`, String(held)]);
+		}
+	};
+	let shopped = false;
 	s.gifts.forEach((r, n) => {
-		const stage = s.floor === 0 ? '시작 기프트' : `보상 ${n + 1}`;
+		if (r.kind === 'boss' && !shopped) {
+			shopRows();
+			shopped = true;
+		}
+		const stage = STAGE_KO[r.kind] ?? `보상 ${n + 1}`;
 		const offered = r.ranking.length > 0 ? r.ranking.map((g) => `${g.name} ${f2(g.score)}`).join('<br>') : '—';
 		const why = r.chosen === null ? (r.note ?? '—') : (r.ranking.find((g) => g.giftId === r.chosen)?.why.join(' · ') ?? '—');
 		if (r.chosen !== null) held += 1;
-		rows.push([f, stage, offered, r.chosen === null ? '—' : giftName(world, r.chosen), why, String(held)]);
-		for (const x of r.fused ?? []) {
-			held += 1 - x.consumed.length;
-			rows.push([
-				f,
-				'합성',
-				'—',
-				giftName(world, x.resultId),
-				`재료가 다 모여 자동 합성 — ${x.consumed.map((m) => giftName(world, m)).join(' + ')} 소모`,
-				String(held),
-			]);
-		}
+		rows.push([f, r.kind === 'reward' ? `보상 ${n + 1}` : stage, offered, r.chosen === null ? '—' : giftName(world, r.chosen), why, String(held)]);
 	});
+	if (!shopped) shopRows();
 	return rows;
 }
+
+const STAGE_KO: Record<string, string> = { start: '시작 기프트', tier3: '3등급 고르기(은총)', reward: '보상', boss: '보스 보상' };
 
 export function runToMarkdown(world: World, deck: Deck, run: RunRecord): string {
 	const out: string[] = [];
@@ -83,6 +95,8 @@ export function runToMarkdown(world: World, deck: Deck, run: RunRecord): string 
 	);
 	out.push('');
 	out.push(`> ${RULES_NOTE}`);
+	out.push('');
+	out.push(`설정: ${configLabel(run.config)}`);
 	out.push('');
 
 	out.push('## 편성');
@@ -118,12 +132,11 @@ export function runToMarkdown(world: World, deck: Deck, run: RunRecord): string 
 	const held = run.steps.at(-1)?.heldAfter ?? [];
 	const gotAt = new Map<string, string>();
 	for (const s of run.steps) {
-		for (const r of s.gifts) {
-			if (r.chosen !== null) gotAt.set(r.chosen, s.floor === 0 ? '시작' : `${s.floor}층`);
-			for (const x of r.fused ?? []) gotAt.set(x.resultId, `${s.floor}층 합성`);
-		}
+		for (const id of s.granted ?? []) gotAt.set(id, `${s.floor === 0 ? '시작' : `${s.floor}층`} 은총`);
+		for (const r of s.gifts) if (r.chosen !== null) gotAt.set(r.chosen, s.floor === 0 ? '시작' : `${s.floor}층`);
+		for (const x of s.shop ?? []) gotAt.set(x.resultId, `${s.floor}층 상점 합성`);
 	}
-	const fusedCount = run.steps.flatMap((s) => s.gifts.flatMap((r) => r.fused ?? [])).length;
+	const fusedCount = run.steps.flatMap((s) => s.shop ?? []).length;
 	out.push('## 끝 — 보유 기프트');
 	out.push('');
 	out.push(`${held.length}개 · 덱 키워드 ${held.filter((id) => isOwn(world, deck, id)).length}개 · 합성 ${fusedCount}회`);

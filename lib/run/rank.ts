@@ -155,7 +155,7 @@ function fireText(rf: RunFire): string {
 	// 같은 문장은 한 번만(강화 절이 원 절과 같은 조건을 되풀이한다)
 	const pick = (rs: RunReason[]) => [...new Set(rs.map(reasonText))].slice(0, 2).join(' · ');
 	const parts: string[] = [];
-	if (rf.clause === 'nodata') parts.push(rf.keyword === null && rf.fire === 'on' ? '발동 조건 데이터 없음 · 보유자 한정 아님' : '발동 조건 데이터 없음');
+	if (rf.clause === 'nodata') parts.push('발동 조건 데이터 없음');
 	else if (rf.clause === 'on') parts.push(pick(rf.reasons));
 	else if (rf.clause === 'off') {
 		const dead = rf.reasons.filter((r) => r.verdict === 'unsatisfied');
@@ -166,6 +166,7 @@ function fireText(rf: RunFire): string {
 		parts.push(`조건 ${sat}/${rf.reasons.length} 충족 · ${pick(rf.reasons.filter((r) => r.verdict !== 'satisfied'))}`);
 	}
 	if (rf.slotsDropped > 0) parts.push('자리 조건은 범위로 보고 뺌');
+	if (rf.source) parts.push(`보유자 한정 아님 · ${rf.source}`);
 	if (rf.keyword === 'on') parts.push('덱 키워드');
 	else if (rf.keyword === 'possible') parts.push('덱 밖 키워드 · 출격 공급 있음');
 	else if (rf.keyword === 'off') parts.push('덱 밖 키워드 · 출격 공급 0');
@@ -259,7 +260,7 @@ class Scorer {
 		if (v === undefined) {
 			const keywordId = this.world.resultKeyword.get(id) ?? null;
 			const value = valueOf({ keywordId, tier: this.world.resultTier.get(id) ?? null, exclusive: false }, this.supply);
-			const rf = runFireOf(this.world, this.deck, this.supply, id, keywordId);
+			const rf = runFireOf(this.world, this.deck, this.supply, id, keywordId, this.owned);
 			v = q(value * RULES.fireWeight[rf.fire]);
 			this.results.set(id, v);
 		}
@@ -296,7 +297,7 @@ class Scorer {
 	}
 
 	score(g: RankedGift): Scored {
-		const rf = runFireOf(this.world, this.deck, this.supply, g.id, g.keywordId);
+		const rf = runFireOf(this.world, this.deck, this.supply, g.id, g.keywordId, this.owned);
 		const value = q(g.value);
 		const progress = this.progressOf([g.id]);
 		// 합성 몫은 합이 아니라 가장 큰 하나 — 재료 하나가 레시피 여럿에 걸려도 값이 부풀지 않는다
@@ -404,7 +405,7 @@ function sortGifts(world: World, gifts: Scored[]): Scored[] {
 // ── 기프트 ────────────────────────────────────────────────────
 
 function giftHeadline(s: Scored, n: number, all: Scored[], deck: Deck, world: World): string {
-	if (s.g.id in UNIVERSAL_KEYWORD_GIFTS) return '보유자 한정 아닌 키워드 기프트 — 덱과 무관하게 쓰인다';
+	if (s.g.id in UNIVERSAL_KEYWORD_GIFTS) return `보유자 한정 아닌 키워드 기프트 — ${s.rf.source ?? ''}`;
 	if (s.fire === 'off') return s.fusion > 0 ? `꺼짐 — 합성 재료로만 값(${giftName(world, s.progress[0]!.resultId)})` : '꺼짐 — 이 편성에서 안 켜짐';
 	const top = s.progress[0];
 	if (top && s.fusion > s.value * RULES.fireWeight[s.fire]) {
@@ -436,7 +437,7 @@ export function rankGiftOffers(world: World, deck: Deck, held: string[], packId:
 		if (g.chainDepth !== null) why.push(`보유 기프트 연쇄 ${g.chainDepth}홉`);
 		if (g.exclusive) why.push('팩 전용');
 		for (const p of s.progress.slice(0, 2)) {
-			const done = p.after === p.total ? ' — 집으면 바로 합성' : '';
+			const done = p.after === p.total ? ' — 다음 상점에서 합성' : '';
 			why.push(`${giftName(world, p.resultId)} 재료 ${p.after}/${p.total}${p.result > 0 ? '' : '(덱에서 안 쓰는 결과물)'}${done}`);
 		}
 		why.push(margin(n, list));
@@ -479,9 +480,10 @@ export function expectedBest(items: ReadonlyArray<{ score: number; weight: numbe
 /** 팩 점수가 이만큼 안 갈리면 「팩 풀이 사실상 같음」 */
 const SAME_POOL = 0.01;
 
-export function rankPackOffers(world: World, deck: Deck, held: string[], offered: string[]): PackPick[] {
+/** `gone` — 합성에 써서 사라진 기프트(다시 안 나온다) */
+export function rankPackOffers(world: World, deck: Deck, held: string[], offered: string[], gone: ReadonlySet<string> = new Set()): PackPick[] {
 	if (offered.length === 0) return [];
-	const owned = new Set(held);
+	const owned = new Set([...held, ...gone]);
 	// 집을 수 있는 것 — 후보 뽑기(`offerGifts`)와 같은 풀이다
 	const pools = new Map(offered.map((id) => [id, giftPool(world, id, owned)]));
 	const ranked = rankInput(world, deck, held, offered.map((id) => ({ id, giftIds: pools.get(id)! })));

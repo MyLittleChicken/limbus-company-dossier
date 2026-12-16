@@ -6,6 +6,7 @@
  */
 import type { Comparison, FloorCompare, PlayChoice } from './compare';
 import type { GiftCard } from './play-api';
+import type { RunConfig } from './rules';
 
 // 런 모형이 바뀌어(0층 · 층당 보상 3회) 옛 진행과 꼴이 다르다 — 키를 갈아 옛 것을 읽지 않는다
 export const STORE_PREFIX = 'lab-play2:';
@@ -25,6 +26,8 @@ export interface Stored {
 	/** 고르는 중(아직 넘기지 않은) 기프트 · 팩(키보드로 짚은 것)과 이유 */
 	draft?: { gift?: string; pack?: string; note?: string };
 	saved?: SavedView;
+	/** 은총 단계 · 시작 키워드 — 첫 선택 전에만 바꾼다 */
+	config?: RunConfig;
 }
 
 export interface StorageLike {
@@ -51,7 +54,14 @@ export function readStored(storage: StorageLike, key: string): Stored {
 		const raw = storage.getItem(key);
 		if (raw) {
 			const v = JSON.parse(raw) as Stored;
-			if (v && Array.isArray(v.choices) && v.choices.every(isChoice)) return v;
+			if (v && Array.isArray(v.choices) && v.choices.every(isChoice)) {
+				// 설정 꼴이 깨졌으면 설정만 버린다(은총 없음)
+				const c = v.config as unknown;
+				const ok = c === undefined || (typeof c === 'object' && c !== null && typeof (c as RunConfig).graces === 'object' && (c as RunConfig).graces !== null);
+				if (ok) return v;
+				const { config: _broken, ...rest } = v;
+				return rest;
+			}
 		}
 	} catch {
 		// 깨진 JSON — 없는 것으로 본다
@@ -59,9 +69,14 @@ export function readStored(storage: StorageLike, key: string): Stored {
 	return { choices: [] };
 }
 
-/** 남길 것이 없는 진행 — 선택도 고르던 것도 저장도 없다 */
+/** 은총을 하나라도 골랐거나 시작 키워드를 정했나 */
+export function hasConfig(c: RunConfig | undefined): boolean {
+	return !!c && (!!c.startKeyword || Object.values(c.graces).some((l) => l > 0));
+}
+
+/** 남길 것이 없는 진행 — 선택도 고르던 것도 저장도 설정도 없다 */
 export function isEmptyStored(d: Stored): boolean {
-	return d.choices.length === 0 && !d.draft?.gift && !d.draft?.pack && !d.draft?.note && !d.saved;
+	return d.choices.length === 0 && !d.draft?.gift && !d.draft?.pack && !d.draft?.note && !d.saved && !hasConfig(d.config);
 }
 
 /**
@@ -142,14 +157,14 @@ export function nextUnplayed(
  *
  *   보상 회가 있으면   그 층의 마지막 보상 하나
  *   보상 회가 없으면   그 층 통째(팩 · 「후보 없음」 층)
- *   0층(시작 기프트)  그 층 통째
+ *   0층(시작 기프트)  고른 기프트가 여럿이면 마지막 하나, 하나면 그 층 통째
  */
 export function undoLast(choices: readonly PlayChoice[]): PlayChoice[] {
 	if (choices.length === 0) return [];
 	const last = choices.at(-1)!;
 	const rest = choices.slice(0, -1);
 	const gifts = last.gifts ?? [];
-	if (choices.length > 1 && gifts.length > 0) return [...rest, { ...last, gifts: gifts.slice(0, -1) }];
+	if (gifts.length > 0 && (choices.length > 1 || gifts.length > 1)) return [...rest, { ...last, gifts: gifts.slice(0, -1) }];
 	return rest;
 }
 

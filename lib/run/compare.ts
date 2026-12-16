@@ -15,6 +15,7 @@
 import {
 	STOP,
 	engineChooser,
+	resolveConfig,
 	scriptedChooser,
 	simulateRun,
 	walkFloors,
@@ -22,9 +23,12 @@ import {
 	type Fusion,
 	type GiftPick,
 	type PackPick,
+	type ResolvedConfig,
+	type RoundKind,
 	type RunRecord,
 } from './run';
 import type { Deck } from './deck';
+import { NO_GRACE } from './rules';
 import type { PlayMeta } from './play-meta';
 import { packMatchOf } from './play-view';
 import type { World } from './world';
@@ -88,13 +92,14 @@ export interface Comparison {
  * 사람의 선택을 재생한 B 기록. 층마다 엔진 순위도 **그 B 상태로** 채워진다(`simulateRun` 이 낸다).
  * 비어 있지 않은 이유만 `reason` 으로 붙인다.
  */
-export function replayChoices(world: World, deck: Deck, seed: number, choices: ReadonlyArray<PlayChoice>): RunRecord {
+export function replayChoices(world: World, deck: Deck, seed: number, choices: ReadonlyArray<PlayChoice>, config: ResolvedConfig): RunRecord {
 	const run = simulateRun(
 		world,
 		deck,
 		seed,
 		scriptedChooser(choices.map((c, n) => ({ floor: n, pack: c.pack, gifts: c.gifts ?? [] }))),
 		'B',
+		config,
 	);
 	run.steps.forEach((s) => {
 		const note = choices[s.floor]?.note?.trim();
@@ -111,6 +116,8 @@ export interface PlayState {
 	stage?: 'start' | 'pack' | 'gift';
 	/** 보상 단계의 회(0부터) */
 	round?: number;
+	/** 고르는 자리의 종류 — 시작 기프트 · 3등급 고르기 · 보상 · 보스 보상 */
+	kind?: RoundKind;
 	/** 지금까지 얻은 기프트 — 얻은 순서(합성 재료는 빠지고 결과물이 붙는다) */
 	held: string[];
 	/** 팩 단계 — 이 층의 팩 후보(없으면 []) */
@@ -119,8 +126,10 @@ export interface PlayState {
 	pack?: string;
 	/** 시작 기프트 · 보상 단계 — 기프트 후보 */
 	offeredGifts?: string[];
-	/** 지금까지 자동 합성한 것 — 순서대로 */
-	fusions: Array<{ floor: number; round: number } & Fusion>;
+	/** 지금까지 상점에서 합성한 것 — 순서대로 */
+	fusions: Array<{ floor: number } & Fusion>;
+	/** 은총으로 받은 기프트 — 층마다 */
+	granted: Array<{ floor: number; gifts: string[] }>;
 }
 
 /**
@@ -129,11 +138,21 @@ export interface PlayState {
  *
  * 걸음은 `simulateRun` 과 같은 `walkFloors` 다 — 순위를 세는 고리만 없다.
  */
-export function playState(world: World, deck: Pick<Deck, 'keywords'>, seed: number, choices: ReadonlyArray<PlayChoice>): PlayState {
+export function playState(
+	world: World,
+	deck: Pick<Deck, 'keywords'>,
+	seed: number,
+	choices: ReadonlyArray<PlayChoice>,
+	config: ResolvedConfig,
+): PlayState {
 	const fusions: PlayState['fusions'] = [];
+	const granted: PlayState['granted'] = [];
 	const end = walkFloors(world, deck, seed, {
-		picked: (at, _gift, fused) => {
-			for (const f of fused) fusions.push({ floor: at.floor, round: at.round, ...f });
+		shop: (floor, fused) => {
+			for (const f of fused) fusions.push({ floor, ...f });
+		},
+		granted: (floor, gifts) => {
+			granted.push({ floor, gifts: [...gifts] });
 		},
 		// 선택이 다 떨어진 자리에서 멈춘다. 빈 후보는 재생(`simulateRun`)처럼 묻지 않고 null
 		pickPack: (floor, offered) => {
@@ -150,20 +169,22 @@ export function playState(world: World, deck: Pick<Deck, 'keywords'>, seed: numb
 			}
 			return gift;
 		},
-	});
-	if (!end.stopped) return { floor: world.floors + 1, done: true, held: end.held, fusions };
+	}, config);
+	if (!end.stopped) return { floor: world.floors + 1, done: true, held: end.held, fusions, granted };
 	if (end.stage === 'pack') {
-		return { floor: end.floor, done: false, stage: 'pack', held: end.held, offeredPacks: end.offeredPacks, fusions };
+		return { floor: end.floor, done: false, stage: 'pack', held: end.held, offeredPacks: end.offeredPacks, fusions, granted };
 	}
 	return {
 		floor: end.floor,
 		done: false,
 		stage: end.packId === null ? 'start' : 'gift',
 		round: end.round,
+		kind: end.kind,
 		held: end.held,
 		...(end.packId !== null ? { pack: end.packId } : {}),
 		offeredGifts: end.offeredGifts,
 		fusions,
+		granted,
 	};
 }
 
@@ -259,9 +280,11 @@ export function choicesOfRun(run: RunRecord): PlayChoice[] {
  * 순위 · A 경로를 새로 센다. 선택이 지금 세계에서 후보 밖이면 **던진다**(조용히 넘기지 않는다).
  */
 export function recomputePlay(world: World, deck: Deck, play: SavedPlay): SavedPlay {
-	const run = replayChoices(world, deck, play.run.seed, choicesOfRun(play.run));
+	// 은총 전 저장에는 설정이 없다 — 은총 없음 · 시작 키워드는 엔진이 고른다
+	const config = resolveConfig(world, deck, play.run.config ?? NO_GRACE);
+	const run = replayChoices(world, deck, play.run.seed, choicesOfRun(play.run), config);
 	if (play.run.createdAt) run.createdAt = play.run.createdAt;
-	const a = simulateRun(world, deck, play.run.seed, engineChooser());
+	const a = simulateRun(world, deck, play.run.seed, engineChooser(), 'A', config);
 	return { ...play, run, comparison: compareRuns(run, a) };
 }
 

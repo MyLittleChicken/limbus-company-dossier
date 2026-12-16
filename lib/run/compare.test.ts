@@ -4,7 +4,7 @@ import { PrismaClient } from '../../src/v2/generated/client.js';
 import { NO_DB, canonicalReachable } from '../../src/v2/canonical/db-available.js';
 import { loadWorld, type World } from './world';
 import { buildDeck, type Deck } from './deck';
-import { engineChooser, simulateRun, type Chooser, type RunRecord } from './run';
+import { engineChooser, resolveConfig, simulateRun, type Chooser, type RunRecord } from './run';
 import { fakeDeck, fakeWorld } from './fake-world';
 import {
 	choicesOfRun,
@@ -47,7 +47,7 @@ function checkPlayState(w: World, deck: Deck, seed: number, run: RunRecord, at: 
 		const step = run.steps[n]!;
 		const where = `${at} 시드 ${seed} ${step.floor}층`;
 		const held = n === 0 ? [] : run.steps[n - 1]!.heldAfter;
-		const s = playState(w, deck, seed, all.slice(0, n));
+		const s = playState(w, deck, seed, all.slice(0, n), resolveConfig(w, deck));
 		assert.equal(s.done, false);
 		assert.equal(s.floor, step.floor, where);
 		assert.deepEqual(s.held, held, `${where} 보유`);
@@ -64,20 +64,20 @@ function checkPlayState(w: World, deck: Deck, seed: number, run: RunRecord, at: 
 		// 보상 회마다 — 팩만 고르고 그 회 앞까지
 		step.gifts.forEach((r, k) => {
 			if (r.offered.length === 0) return;
-			const g = playState(w, deck, seed, [...all.slice(0, n), { pack: step.chosenPack, gifts: all[n]!.gifts!.slice(0, k) }]);
+			const g = playState(w, deck, seed, [...all.slice(0, n), { pack: step.chosenPack, gifts: all[n]!.gifts!.slice(0, k) }], resolveConfig(w, deck));
 			assert.equal(g.stage, 'gift', `${where} 보상 ${k + 1}`);
 			assert.equal(g.round, k);
 			assert.equal(g.pack, step.chosenPack);
 			assert.deepEqual(g.offeredGifts, r.offered, `${where} 보상 ${k + 1} 후보`);
 		});
 	}
-	const end = playState(w, deck, seed, all);
+	const end = playState(w, deck, seed, all, resolveConfig(w, deck));
 	assert.equal(end.done, true);
 	assert.deepEqual(end.held, run.steps.at(-1)!.heldAfter);
 	// 합성 목록 — 기록의 회마다 합성과 같다
 	assert.deepEqual(
 		end.fusions,
-		run.steps.flatMap((s) => s.gifts.flatMap((r, k) => (r.fused ?? []).map((f) => ({ floor: s.floor, round: k, ...f })))),
+		run.steps.flatMap((s) => (s.shop ?? []).map((f) => ({ floor: s.floor, ...f }))),
 		`${at} 시드 ${seed} 합성`,
 	);
 }
@@ -88,7 +88,7 @@ test('A 의 선택을 그대로 재생하면 B 는 A 와 같은 걸음이고 일
 	const w = fakeWorld();
 	const deck = fakeDeck(w);
 	const a = simulateRun(w, deck, 1, engineChooser());
-	const b = replayChoices(w, deck, 1, choicesOf(a));
+	const b = replayChoices(w, deck, 1, choicesOf(a), resolveConfig(w, deck));
 	assert.equal(b.kind, 'B');
 	assert.deepEqual(b.steps, a.steps);
 
@@ -123,7 +123,7 @@ test('한 층만 다르게 고르면 그 층만 팩 불일치, 이후 층은 B �
 	const deck = fakeDeck(w);
 	const a = simulateRun(w, deck, 1, engineChooser());
 	// 3층에서만 2위 팩 — 이후는 B 상태에서 엔진처럼
-	const b = replayChoices(w, deck, 1, choicesOf(simulateRun(w, deck, 1, offAt(3))));
+	const b = replayChoices(w, deck, 1, choicesOf(simulateRun(w, deck, 1, offAt(3))), resolveConfig(w, deck));
 	const c = compareRuns(b, a);
 
 	const f3 = c.floors[3]!;
@@ -160,7 +160,7 @@ test('같은 팩에서 다른 기프트를 고르면 그 회만 불일치다', (
 		pickPack: (s) => e.pickPack(s),
 		pickGift: (s) => (s.floor === 1 && s.round === 0 ? (s.ranking[1]?.giftId ?? null) : e.pickGift(s)),
 	};
-	const b = replayChoices(w, deck, 1, choicesOf(simulateRun(w, deck, 1, giftOff)));
+	const b = replayChoices(w, deck, 1, choicesOf(simulateRun(w, deck, 1, giftOff)), resolveConfig(w, deck));
 	const engine1 = a.steps[1]!.gifts[0]!.chosen;
 	assert.notEqual(b.steps[1]!.gifts[0]!.chosen, engine1);
 	const c = compareRuns(b, a);
@@ -176,14 +176,14 @@ test('적어 둔 이유는 그 층에 붙고, 비교에 그대로 실린다', ()
 	const deck = fakeDeck(w);
 	const a = simulateRun(w, deck, 1, engineChooser());
 	const choices: PlayChoice[] = choicesOf(a).map((c, n) => (n === 1 ? { ...c, note: '  전용이라 먼저  ' } : n === 3 ? { ...c, note: '   ' } : c));
-	const b = replayChoices(w, deck, 1, choices);
+	const b = replayChoices(w, deck, 1, choices, resolveConfig(w, deck));
 	assert.equal((b.steps[1] as PlayStep).reason, '전용이라 먼저');
 	assert.equal('reason' in b.steps[3]!, false, '빈 이유는 적지 않는다');
 	const c = compareRuns(b, a);
 	assert.equal(c.floors[1]!.mine.note, '전용이라 먼저');
 	assert.equal(c.floors[3]!.mine.note, undefined);
 	// 시스템 메모(시작 기프트 · 후보 없음)는 따로 실린다
-	assert.equal(c.floors[0]!.stepNote, '시작 기프트');
+	assert.equal(c.floors[0]!.stepNote, '시작');
 	assert.equal(c.floors[2]!.stepNote, '후보 없음');
 });
 
@@ -191,12 +191,12 @@ test('후보 밖 선택은 재생하지 않고 멈춘다', () => {
 	const w = fakeWorld();
 	const deck = fakeDeck(w);
 	const start: PlayChoice = { pack: null, gifts: ['g4'] };
-	assert.throws(() => replayChoices(w, deck, 1, [start, { pack: 'P2', gifts: [] }]), /후보/);
-	assert.throws(() => playState(w, deck, 1, [{ pack: null, gifts: ['g9'] }]), /후보/);
-	assert.throws(() => playState(w, deck, 1, [start, { pack: 'P2' }]), /후보/);
-	assert.throws(() => playState(w, deck, 1, [start, { pack: 'P1', gifts: ['g5'] }]), /후보/);
+	assert.throws(() => replayChoices(w, deck, 1, [start, { pack: 'P2', gifts: [] }], resolveConfig(w, deck)), /후보/);
+	assert.throws(() => playState(w, deck, 1, [{ pack: null, gifts: ['g9'] }], resolveConfig(w, deck)), /후보/);
+	assert.throws(() => playState(w, deck, 1, [start, { pack: 'P2' }], resolveConfig(w, deck)), /후보/);
+	assert.throws(() => playState(w, deck, 1, [start, { pack: 'P1', gifts: ['g5'] }], resolveConfig(w, deck)), /후보/);
 	// 앞 층 보상을 비우고 뒤 층으로 가면 멈춘다
-	assert.throws(() => playState(w, deck, 1, [start, { pack: 'P1', gifts: [] }, { pack: null }]), /비었는데/);
+	assert.throws(() => playState(w, deck, 1, [start, { pack: 'P1', gifts: [] }, { pack: null }], resolveConfig(w, deck)), /비었는데/);
 });
 
 test('playState — 순위를 내지 않고 지금 자리의 후보를 낸다. 매 층 · 매 회 simulateRun 과 같다', () => {
@@ -215,13 +215,13 @@ test('compareMarkdown — 덱별 · 층별 일치율과 어긋난 층 · 이유'
 	const a = simulateRun(w, deck, 1, engineChooser());
 	const choices = choicesOf(simulateRun(w, deck, 1, offAt(3)));
 	choices[3] = { ...choices[3]!, note: '파열 재료가 보여서' };
-	const b = replayChoices(w, deck, 1, choices);
+	const b = replayChoices(w, deck, 1, choices, resolveConfig(w, deck));
 	b.createdAt = '2026-12-07T02:00:00.000Z';
 	const mine = b.steps[3]!.chosenPack!;
 	const engine = b.steps[3]!.packRanking[0]!.packId;
 	const names = { P2: '팩2', P3: '팩3' };
 	const a2 = simulateRun(w, deck, 2, engineChooser());
-	const b2 = replayChoices(w, deck, 2, choicesOf(a2));
+	const b2 = replayChoices(w, deck, 2, choicesOf(a2), resolveConfig(w, deck));
 	b2.createdAt = '2026-12-07T03:00:00.000Z';
 	const plays = (): SavedPlay[] => [
 		{ run: b, comparison: compareRuns(b, a), names },
@@ -252,7 +252,7 @@ test('latestPlays — 같은 덱 · 시드는 마지막 저장만 남긴다', ()
 	const deck = fakeDeck(w);
 	const a = simulateRun(w, deck, 1, engineChooser());
 	const at = (createdAt: string, seed = 1): SavedPlay => {
-		const run = { ...replayChoices(w, deck, 1, choicesOf(a)), createdAt, seed };
+		const run = { ...replayChoices(w, deck, 1, choicesOf(a), resolveConfig(w, deck)), createdAt, seed };
 		return { run, comparison: { ...compareRuns(run, a), seed } };
 	};
 	const old = at('2026-12-07T01:00:00.000Z');
@@ -274,10 +274,10 @@ test('compareMarkdown — meta 가 지금과 다른 플레이는 따로 적고 �
 	const w = fakeWorld();
 	const deck = fakeDeck(w);
 	const a1 = simulateRun(w, deck, 1, engineChooser());
-	const off = replayChoices(w, deck, 1, choicesOf(simulateRun(w, deck, 1, offAt(3))));
+	const off = replayChoices(w, deck, 1, choicesOf(simulateRun(w, deck, 1, offAt(3))), resolveConfig(w, deck));
 	off.createdAt = '2026-12-07T01:00:00.000Z';
 	const a2 = simulateRun(w, deck, 2, engineChooser());
-	const same = replayChoices(w, deck, 2, choicesOf(a2));
+	const same = replayChoices(w, deck, 2, choicesOf(a2), resolveConfig(w, deck));
 	same.createdAt = '2026-12-07T02:00:00.000Z';
 	const stale: SavedPlay = { run: off, comparison: compareRuns(off, a1) };
 	const fresh: SavedPlay = { run: same, comparison: compareRuns(same, a2) };
@@ -301,13 +301,13 @@ test('recomputePlay — 지금 세계로 비교를 다시 낸다. 후보 밖이 
 	const w = fakeWorld();
 	const deck = fakeDeck(w);
 	const a = simulateRun(w, deck, 1, engineChooser());
-	const b = replayChoices(w, deck, 1, choicesOf(simulateRun(w, deck, 1, offAt(3))).map((c, n) => (n === 3 ? { ...c, note: '이유' } : c)));
+	const b = replayChoices(w, deck, 1, choicesOf(simulateRun(w, deck, 1, offAt(3))).map((c, n) => (n === 3 ? { ...c, note: '이유' } : c)), resolveConfig(w, deck));
 	b.createdAt = '2026-12-07T01:00:00.000Z';
 	const play: SavedPlay = { run: b, comparison: compareRuns(b, a), names: { P1: '팩1' } };
 	// 저장한 기록에서 선택을 되살린다 — 이유까지
 	const choices = choicesOfRun(b);
 	assert.equal(choices[3]!.note, '이유');
-	assert.deepEqual(replayChoices(w, deck, 1, choices).steps, b.steps);
+	assert.deepEqual(replayChoices(w, deck, 1, choices, resolveConfig(w, deck)).steps, b.steps);
 
 	const again = recomputePlay(w, deck, play);
 	assert.deepEqual(again.comparison, play.comparison);
@@ -338,7 +338,7 @@ test('옛 저장(packMatch 가 늘 boolean)도 후보 없던 층은 세지 않�
 	const w = fakeWorld();
 	const deck = fakeDeck(w);
 	const a = simulateRun(w, deck, 1, engineChooser());
-	const b = replayChoices(w, deck, 1, choicesOf(a));
+	const b = replayChoices(w, deck, 1, choicesOf(a), resolveConfig(w, deck));
 	const c = compareRuns(b, a);
 	const legacy = { ...c, floors: c.floors.map((f) => ({ ...f, packMatch: f.packMatch ?? true })) } as Comparison;
 	const md = compareMarkdown([{ run: b, comparison: legacy }]);
@@ -352,13 +352,13 @@ test('실데이터: 진동 시드 1 — A 재생은 일치율 1, 한 층을 틀�
 	const deck = buildDeck(world!, ['VIBRATION']) as Deck;
 	assert.ok(!('infeasible' in deck));
 	const a = simulateRun(world!, deck, 1, engineChooser());
-	const same = compareRuns(replayChoices(world!, deck, 1, choicesOf(a)), a);
+	const same = compareRuns(replayChoices(world!, deck, 1, choicesOf(a), resolveConfig(world!, deck)), a);
 	assert.equal(same.floors.length, 16);
 	assert.equal(same.packAgree, 1);
 	assert.equal(same.giftAgree, 1);
 	assert.ok(same.giftCounted >= 15 * 3);
 
-	const off = compareRuns(replayChoices(world!, deck, 1, choicesOf(simulateRun(world!, deck, 1, offAt(2)))), a);
+	const off = compareRuns(replayChoices(world!, deck, 1, choicesOf(simulateRun(world!, deck, 1, offAt(2))), resolveConfig(world!, deck)), a);
 	assert.equal(off.floors[2]!.packMatch, false);
 	assert.ok(off.floors[2]!.gifts.every((r) => r.match === null));
 	assert.ok(off.floors.filter((f) => f.floor !== 2).every((f) => f.packMatch === (f.offeredPacks.length === 0 ? null : true)));

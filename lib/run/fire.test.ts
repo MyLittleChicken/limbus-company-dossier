@@ -87,19 +87,31 @@ test('런 켜짐: 키워드 판정 — 덱 키워드 켜짐 · 덱 밖 공급 �
 	assert.equal(f.fire, 'possible');
 });
 
-test('런 켜짐: 보유자 한정이 아닌 키워드 기프트(네뷸라이저 등)는 키워드 판정에서 빼고, 조건 데이터가 없으면 켜짐', () => {
+test('런 켜짐: 보유자 한정 아닌 키워드 기프트 — 네뷸라이저는 늘 켜짐, 나머지는 원천이 있어야 켜짐', () => {
 	const w = fakeWorld();
 	const deck = fakeDeck(w);
-	// 덱 밖(호흡 공급 0)이어도 · 제 키워드 덱이어도 켜짐 — 범용이라 ×0.5 로 깎지 않는다
-	const f = runFireOf(w, deck, axisSupplyOf([], 7), '9066', 'Breath');
-	assert.equal(f.keyword, null);
-	assert.equal(f.clause, 'nodata');
-	assert.equal(f.fire, 'on');
-	const breath = { ...deck, keywords: ['BREATH' as const] };
-	assert.equal(runFireOf(w, breath, axisSupplyOf([], 7), '9070', 'Breath').fire, 'on');
-	// 절 조건이 있으면 절이 정한다(키워드 판정만 빠진다)
-	withGift(w, '9056', 'Breath', [cond('9056', 'axis', 'LACERATION')]);
-	assert.equal(runFireOf(w, deck, supply, '9056', 'Breath').fire, 'off');
+	const none = axisSupplyOf([], 7);
+	// 네뷸라이저 — 얻기만 해도 호흡 위력 · 횟수
+	const neb = runFireOf(w, deck, none, '9066', 'Breath');
+	assert.equal(neb.keyword, null);
+	assert.equal(neb.clause, 'nodata');
+	assert.equal(neb.fire, 'on');
+	// 네잎클로버 · 명경지수 — 진동 덱(호흡 인격 0)이면 꺼짐, 네뷸라이저를 가지면 켜짐
+	assert.equal(runFireOf(w, deck, none, '9056', 'Breath').fire, 'off');
+	assert.equal(runFireOf(w, deck, none, '9070', 'Breath', new Set(['9066'])).fire, 'on');
+	assert.match(runFireOf(w, deck, none, '9070', 'Breath', new Set(['9066'])).source ?? '', /원천 기프트 보유/);
+	// 미적 감각 — 침잠 원천 기프트(고장난 나침반)를 가지면 켜짐
+	assert.equal(runFireOf(w, deck, none, '9065', 'Sinking').fire, 'off');
+	assert.equal(runFireOf(w, deck, none, '9065', 'Sinking', new Set(['9095'])).fire, 'on');
+	// 출격에 그 키워드 인격이 있으면 켜짐 — 가짜 세계의 출격 진동 인격을 호흡으로도 센다
+	const tagged = fakeWorld();
+	for (const i of tagged.identities.slice(0, 2)) i.tag = ['VIBRATION', 'BREATH'];
+	assert.equal(runFireOf(tagged, fakeDeck(tagged), none, '9056', 'Breath').fire, 'on');
+	// 절 조건이 있으면 절이 함께 정한다
+	// (절 판정은 세계마다 기억하므로 새 세계에서)
+	const w2 = fakeWorld();
+	withGift(w2, '9056', 'Breath', [cond('9056', 'axis', 'LACERATION')]);
+	assert.equal(runFireOf(w2, fakeDeck(w2), supply, '9056', 'Breath', new Set(['9066'])).fire, 'off');
 });
 
 // ── 실 DB ─────────────────────────────────────────────────

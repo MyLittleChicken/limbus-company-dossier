@@ -15,15 +15,17 @@
  * 그리고 **키워드 판정**을 하나 더 얹는다 — 축 키워드(화상 … 충전)가 붙은 기프트는
  * 덱 키워드면 켜짐 · 덱 밖이지만 출격에 공급이 있으면 가능 · 공급 0 이면 꺼짐.
  * 최종 켜짐 = min(절 판정, 키워드 판정). 키워드 없는 기프트는 절 판정 그대로다.
- * 보유자 한정이 아닌 키워드 기프트(`UNIVERSAL_KEYWORD_GIFTS`)는 키워드 판정에서 빼고, 절 조건
- * 데이터가 없으면 켜짐으로 본다(덱과 무관하게 쓰인다).
+ * 보유자 한정이 아닌 키워드 기프트(`UNIVERSAL_KEYWORD_GIFTS`)는 키워드 판정 대신 **원천 판정**을 한다
+ * (`UNIVERSAL_SOURCE`, 사용자 확인) — 네뷸라이저는 늘 켜짐, 네잎클로버 · 명경지수는 출격에 호흡 인격이
+ * 있거나 네뷸라이저를 가졌을 때, 미적 감각은 출격에 침잠 인격이 있거나 침잠 원천 기프트를 가졌을 때만
+ * 켜짐이고 아니면 꺼짐이다.
  *
  * 절 판정에 조건이 하나도 없으면(「발동 조건 데이터 없음」) 키워드 판정이 정한다 —
  * 덱 키워드 기프트를 데이터가 비었다는 까닭으로 반(×0.5)으로 깎지 않는다.
  */
 import { judgeCond, type AbilityCond } from '@/lib/engine/v2/ability';
 import { fitOf, type AxisSupply } from '@/lib/engine/v2/score';
-import { KEYWORDS, UNIVERSAL_KEYWORD_GIFTS, type Keyword } from './rules';
+import { KEYWORD_KO, KEYWORDS, UNIVERSAL_KEYWORD_GIFTS, UNIVERSAL_SOURCE, type Keyword } from './rules';
 import type { Deck } from './deck';
 import type { World } from './world';
 
@@ -50,6 +52,8 @@ export interface RunFire {
 	clause: Fire | 'nodata';
 	/** 키워드 판정. 축 키워드가 아니거나 보유자 한정이 아닌 기프트면 null */
 	keyword: Fire | null;
+	/** 보유자 한정 아닌 키워드 기프트의 원천 판정 까닭(`sourceFire`) */
+	source?: string;
 	reasons: RunReason[];
 	/** 뺀 자리 조건 수 */
 	slotsDropped: number;
@@ -164,12 +168,34 @@ export function keywordFire(deck: Deck, supply: AxisSupply, giftId: string, keyw
 	return fitOf(k, supply) > 0 ? 'possible' : 'off';
 }
 
-export function runFireOf(world: World, deck: Deck, supply: AxisSupply, giftId: string, keywordId: string | null): RunFire {
+/**
+ * 보유자 한정 아닌 키워드 기프트의 원천 판정. 대상이 아니면 null.
+ * 원천 = 출격에 그 키워드를 거는(tag 층) 인격 · 원천 기프트 보유. 없으면 꺼짐.
+ */
+export function sourceFire(world: World, deck: Deck, giftId: string, held: ReadonlySet<string>): { fire: Fire; by: string } | null {
+	if (!(giftId in UNIVERSAL_KEYWORD_GIFTS)) return null;
+	const need = UNIVERSAL_SOURCE[giftId];
+	if (!need) return { fire: 'on', by: '얻기만 해도 켜짐' };
+	const n = deployedTag(world, deck, need.keyword);
+	if (n > 0) return { fire: 'on', by: `출격 ${KEYWORD_KO[need.keyword]} 인격 ${n}명` };
+	const own = need.enablers.find((id) => held.has(id));
+	if (own) return { fire: 'on', by: `원천 기프트 보유(${world.gifts.get(own)?.name ?? own})` };
+	return { fire: 'off', by: `원천 없음 — 출격 ${KEYWORD_KO[need.keyword]} 인격 · 원천 기프트 둘 다 없다` };
+}
+
+export function runFireOf(
+	world: World,
+	deck: Deck,
+	supply: AxisSupply,
+	giftId: string,
+	keywordId: string | null,
+	held: ReadonlySet<string> = new Set(),
+): RunFire {
 	const c = clauseOf(world, deck, giftId);
 	const keyword = keywordFire(deck, supply, giftId, keywordId);
-	// 조건 데이터가 없으면 키워드가 정한다. 보유자 한정 아닌 키워드 기프트는 덱과 무관하게 쓰이므로
-	// 켜짐이다 — 키워드 판정을 뺀 탓에 「가능」(×0.5)으로 떨어지면 제 키워드 덱에서도 반으로 깎인다
-	const nodata = giftId in UNIVERSAL_KEYWORD_GIFTS ? 'on' : (keyword ?? 'possible');
-	const fire = c.clause === 'nodata' ? nodata : minFire(c.clause, keyword ?? 'on');
-	return { fire, keyword, ...c };
+	// 조건 데이터가 없으면 키워드(보유자 한정 아닌 기프트는 원천)가 정한다
+	const source = sourceFire(world, deck, giftId, held);
+	const base: Fire = source?.fire ?? keyword ?? 'on';
+	const fire = c.clause === 'nodata' ? (source?.fire ?? keyword ?? 'possible') : minFire(c.clause, base);
+	return { fire, keyword, ...(source ? { source: source.by } : {}), ...c };
 }

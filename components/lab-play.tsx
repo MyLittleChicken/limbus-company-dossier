@@ -25,6 +25,7 @@ import {
 	type SavedView,
 	type Stored,
 } from '@/lib/run/play-view';
+import { KEYWORD_KO, NO_GRACE, type Keyword, type RunConfig } from '@/lib/run/rules';
 import { Nothing, Panel } from './ui';
 import css from './lab-play.module.css';
 
@@ -46,6 +47,7 @@ interface DeckInfo {
 	key: string;
 	label: string;
 	keywords: string[];
+	keywordIds?: Keyword[];
 	infeasible?: true;
 	reason?: string;
 	gate?: string;
@@ -58,9 +60,16 @@ interface PackOffer {
 	gifts: GiftCard[];
 }
 
+interface GraceInfo {
+	id: string;
+	name: string;
+	levels: number;
+	effects: string[];
+	unmodeled?: string;
+}
+
 interface FusionView {
 	floor: number;
-	round: number;
 	result: GiftCard;
 	consumed: string[];
 }
@@ -73,10 +82,15 @@ interface NextView {
 	stage?: 'start' | 'pack' | 'gift';
 	/** 보상 단계의 회(0부터) */
 	round?: number;
+	/** 고르는 자리 — 시작 기프트 · 3등급 고르기 · 보상 · 보스 보상(상점 뒤) */
+	kind?: 'start' | 'tier3' | 'reward' | 'boss';
 	/** 층당 보상 회 수 */
 	rounds: number;
+	config: RunConfig & { startKeyword: Keyword };
+	configLabel: string;
 	held: GiftCard[];
 	fusions: FusionView[];
+	granted: Array<{ floor: number; gifts: GiftCard[] }>;
 	offeredPacks?: PackOffer[];
 	pack?: { id: string; name: string };
 	offeredGifts?: GiftCard[];
@@ -107,6 +121,9 @@ async function api<T>(body: unknown): Promise<T> {
 	return json;
 }
 
+/** 고르기가 진행을 바꿔도 설정은 그대로 둔다 */
+const keep = (d: Stored): Pick<Stored, 'config'> => (d.config ? { config: d.config } : {});
+
 const isTyping = (t: EventTarget | null) => t instanceof HTMLElement && /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName);
 const isControl = (t: EventTarget | null) => t instanceof HTMLElement && /^(BUTTON|A|SUMMARY)$/.test(t.tagName);
 
@@ -114,6 +131,7 @@ export function LabPlay() {
 	const [decks, setDecks] = useState<DeckInfo[] | null>(null);
 	const [seeds, setSeeds] = useState<number[]>([1, 2, 3]);
 	const [floors, setFloors] = useState(15);
+	const [graces, setGraces] = useState<GraceInfo[]>([]);
 	const [loadError, setLoadError] = useState<string | null>(null);
 	const [attempt, setAttempt] = useState(0);
 	const [pick, setPick] = useState<{ deck: string; seed: number } | null>(null);
@@ -132,10 +150,11 @@ export function LabPlay() {
 	useEffect(() => {
 		let live = true;
 		setLoadError(null);
-		api<{ decks: DeckInfo[]; seeds: number[]; floors: number }>({ op: 'decks' })
+		api<{ decks: DeckInfo[]; seeds: number[]; floors: number; graces: GraceInfo[] }>({ op: 'decks' })
 			.then((r) => {
 				if (!live) return;
 				setDecks(r.decks);
+				setGraces(r.graces);
 				setSeeds(r.seeds);
 				setFloors(r.floors);
 				setStatuses(scanStatuses(localStorage, r.decks, r.seeds));
@@ -178,11 +197,12 @@ export function LabPlay() {
 
 	// 선택이 바뀌면 지금 자리를 묻는다
 	const choicesJson = play ? JSON.stringify(play.data.choices) : null;
+	const configJson = play ? JSON.stringify(play.data.config ?? NO_GRACE) : null;
 	useEffect(() => {
-		if (!pick || !play || choicesJson === null || play.key !== storeKey(pick.deck, pick.seed)) return;
+		if (!pick || !play || choicesJson === null || configJson === null || play.key !== storeKey(pick.deck, pick.seed)) return;
 		let live = true;
 		setBusy(true);
-		api<NextView>({ op: 'next', deckKey: pick.deck, seed: pick.seed, choices: JSON.parse(choicesJson) })
+		api<NextView>({ op: 'next', deckKey: pick.deck, seed: pick.seed, config: JSON.parse(configJson), choices: JSON.parse(choicesJson) })
 			.then((v) => {
 				if (!live) return;
 				setView(v);
@@ -202,8 +222,8 @@ export function LabPlay() {
 		return () => {
 			live = false;
 		};
-		// play.key · choicesJson · nonce(다시 시도)가 바뀔 때만 — draft 를 고칠 때마다 묻지 않는다
-	}, [pick, play?.key, choicesJson, nonce]);
+		// play.key · choicesJson · configJson · nonce(다시 시도)가 바뀔 때만 — draft 를 고칠 때마다 묻지 않는다
+	}, [pick, play?.key, choicesJson, configJson, nonce]);
 
 	const update = useCallback((f: (d: Stored) => Stored) => {
 		setPlay((p) => (p ? { ...p, data: f(p.data), dirty: true } : p));
@@ -223,7 +243,7 @@ export function LabPlay() {
 	const pickPack = (id: string) =>
 		act((d) => {
 			const note = appendNote(undefined, d.draft?.note);
-			return { choices: [...d.choices, { pack: id, ...(note ? { note } : {}) }] };
+			return { ...keep(d), choices: [...d.choices, { pack: id, ...(note ? { note } : {}) }] };
 		});
 	const selectGift = (id: string) => update((d) => ({ ...d, draft: { ...d.draft, gift: id } }));
 	const selectPack = (id: string) => update((d) => ({ ...d, draft: { ...d.draft, pack: id } }));
@@ -233,7 +253,7 @@ export function LabPlay() {
 	const undo = () => {
 		if (choices.length === 0 || saved) return;
 		setError(null);
-		act((d) => ({ choices: undoLast(d.choices) }));
+		act((d) => ({ ...keep(d), choices: undoLast(d.choices) }));
 	};
 
 	/** 이 단계를 마치고 다음으로 */
@@ -244,18 +264,19 @@ export function LabPlay() {
 		if ((view.offeredGifts?.length ?? 0) > 0 && !view.offeredGifts!.some((g) => g.id === draft?.gift)) return;
 		act((d) => {
 			const gift = d.draft?.gift ?? null;
-			if (stage === 'start') {
+			if (stage === 'start' && d.choices.length === 0) {
 				const note = appendNote(undefined, d.draft?.note);
-				return { choices: [{ pack: null, gifts: [gift], ...(note ? { note } : {}) }] };
+				return { ...keep(d), choices: [{ pack: null, gifts: [gift], ...(note ? { note } : {}) }] };
 			}
-			if (stage === 'gift') {
+			// 0층의 두 번째 시작 기프트 · 3등급 고르기도 보상 회처럼 그 층 선택에 잇는다
+			if (stage === 'start' || stage === 'gift') {
 				const last = d.choices.at(-1)!;
 				const note = appendNote(last.note, d.draft?.note);
 				const next: PlayChoice = { ...last, gifts: [...(last.gifts ?? []), gift], ...(note ? { note } : {}) };
-				return { choices: [...d.choices.slice(0, -1), next] };
+				return { ...keep(d), choices: [...d.choices.slice(0, -1), next] };
 			}
 			// 팩 후보가 없던 층
-			return { choices: [...d.choices, { pack: null }] };
+			return { ...keep(d), choices: [...d.choices, { pack: null }] };
 		});
 	};
 
@@ -264,7 +285,7 @@ export function LabPlay() {
 		lock.current = true;
 		setBusy(true);
 		try {
-			const r = await api<SavedView>({ op: 'save', deckKey: pick.deck, seed: pick.seed, choices: play.data.choices });
+			const r = await api<SavedView>({ op: 'save', deckKey: pick.deck, seed: pick.seed, config: play.data.config ?? NO_GRACE, choices: play.data.choices });
 			update((d) => ({ ...d, saved: r }));
 			setError(null);
 		} catch (e) {
@@ -281,7 +302,8 @@ export function LabPlay() {
 		setConfirmReset(false);
 		setView(null);
 		setError(null);
-		setPlay({ ...play, data: { choices: [] }, dirty: true });
+		// 설정(은총)은 남긴다 — 같은 설정으로 다시 걷는 일이 잦다
+		setPlay({ ...play, data: { choices: [], ...(play.data.config ? { config: play.data.config } : {}) }, dirty: true });
 	};
 
 	const upcoming = useMemo(() => (decks ? nextUnplayed(decks, seeds, statuses, pick) : null), [decks, seeds, statuses, pick]);
@@ -292,7 +314,7 @@ export function LabPlay() {
 	onKey.current = (e: KeyboardEvent) => {
 		// 받는 중에는 화면의 카드가 곧 낡는다 — 짚지도 넘기지도 않는다
 		if (!view || busy || lock.current || e.altKey || e.ctrlKey || e.metaKey || isTyping(e.target)) return;
-		const n = ['1', '2', '3'].indexOf(e.key);
+		const n = ['1', '2', '3', '4', '5', '6', '7', '8', '9'].indexOf(e.key);
 		if (n >= 0) {
 			if (view.offeredGifts?.[n]) selectGift(view.offeredGifts[n].id);
 			else if (view.stage === 'pack' && view.offeredPacks?.[n]) selectPack(view.offeredPacks[n].id);
@@ -339,9 +361,11 @@ export function LabPlay() {
 		? view.done
 			? `${view.floors}층 끝`
 			: view.floor === 0
-				? '시작 기프트'
+				? view.kind === 'tier3'
+					? '3등급 고르기'
+					: '시작 기프트'
 				: view.stage === 'gift'
-					? `${view.floor}/${view.floors}층 · 보상 ${(view.round ?? 0) + 1}/${view.rounds}`
+					? `${view.floor}/${view.floors}층 · ${view.kind === 'boss' ? '보스 보상' : `보상 ${(view.round ?? 0) + 1}/${view.rounds}`}`
 					: `${view.floor}/${view.floors}층 · 팩`
 		: null;
 	const resetButtons = confirmReset ? (
@@ -392,6 +416,15 @@ export function LabPlay() {
 				</button>
 			</div>
 
+			<ConfigPanel
+				graces={graces}
+				keywords={deck.keywordIds ?? []}
+				config={play?.data.config ?? NO_GRACE}
+				resolved={view?.configLabel}
+				locked={choices.length > 0 || !!saved}
+				onChange={(config) => update((d) => ({ ...d, config }))}
+			/>
+
 			<div className="grid2">
 				<div>
 					{error && !view ? (
@@ -438,8 +471,12 @@ export function LabPlay() {
 						<Panel
 							title={
 								view.stage === 'start'
-									? '시작 기프트 — 덱 키워드 최저 등급 중 하나'
-									: `${view.floor}층 — ${view.pack?.name ?? ''} 보상 ${(view.round ?? 0) + 1}/${view.rounds}`
+									? view.kind === 'tier3'
+										? `3등급 고르기(은총) — ${KEYWORD_KO[view.config.startKeyword]} 3등급 중 하나`
+										: `시작 기프트 — ${KEYWORD_KO[view.config.startKeyword]} 시작 풀 중 하나`
+									: view.kind === 'boss'
+										? `${view.floor}층 — ${view.pack?.name ?? ''} 보스 보상(상점에서 합성한 뒤)`
+										: `${view.floor}층 — ${view.pack?.name ?? ''} 보상 ${(view.round ?? 0) + 1}/${view.rounds}`
 							}
 							hint={
 								<button type="button" className="chip" aria-pressed={fullText} onClick={() => setFullText((v) => !v)}>
@@ -667,12 +704,85 @@ function PackCard({
 	);
 }
 
+/** 은총 · 시작 키워드 — 첫 선택 전에만 바꾼다. A 경로도 같은 설정으로 다시 센다 */
+function ConfigPanel({
+	graces,
+	keywords,
+	config,
+	resolved,
+	locked,
+	onChange,
+}: {
+	graces: GraceInfo[];
+	keywords: Keyword[];
+	config: RunConfig;
+	resolved: string | undefined;
+	locked: boolean;
+	onChange: (c: RunConfig) => void;
+}) {
+	if (locked) {
+		return (
+			<p className="card-meta">
+				설정: {resolved ?? '…'} <span>(바꾸려면 「처음부터」)</span>
+			</p>
+		);
+	}
+	const set = (id: string, level: number) => onChange({ ...config, graces: { ...config.graces, [id]: level } });
+	return (
+		<Panel title="시작 전 설정" hint={`지금: ${resolved ?? '…'} — 첫 선택 뒤에는 잠긴다. 엔진(A)도 같은 설정으로 다시 센다`}>
+			<div className={css.config}>
+				<label className={css.field}>
+					<span>시작 키워드</span>
+					<select
+						value={config.startKeyword ?? ''}
+						onChange={(e) => {
+							const { startKeyword: _drop, ...rest } = config;
+							onChange(e.target.value ? { ...rest, startKeyword: e.target.value as Keyword } : rest);
+						}}
+					>
+						<option value="">엔진이 고름</option>
+						{keywords.map((k) => (
+							<option key={k} value={k}>
+								{KEYWORD_KO[k]}
+							</option>
+						))}
+					</select>
+				</label>
+				<ul className={css.graces}>
+					{graces.map((g) => {
+						const level = config.graces[g.id] ?? 0;
+						return (
+							<li key={g.id}>
+								<strong>{g.name}</strong>{' '}
+								{Array.from({ length: g.levels + 1 }, (_, l) => (
+									<button key={l} type="button" className="chip" aria-pressed={level === l} onClick={() => set(g.id, l)}>
+										{l === 0 ? '안 씀' : l}
+									</button>
+								))}
+								<span className="card-meta"> {level > 0 ? g.effects[level - 1] : ''}</span>
+								{g.unmodeled ? <span className="card-meta"> · 모형 밖: {g.unmodeled}</span> : null}
+							</li>
+						);
+					})}
+				</ul>
+				<p className="card-meta">나머지 은총(쌓여가는 별무리 · 쌍성계 상점 · 성운의 총애 · 별빛의 인도)은 비용 · 레벨 · 능력치 · 상점만 바꿔 선택에 안 닿는다.</p>
+			</div>
+		</Panel>
+	);
+}
+
 function HeldPanel({ view, keywords }: { view: NextView | null; keywords: string[] }) {
 	const held = view?.held ?? [];
 	const tally = keywordTally(held, keywords);
 	const fusions = view?.fusions ?? [];
+	const granted = view?.granted ?? [];
 	return (
 		<Panel title="보유 기프트" hint={view ? held.length : undefined}>
+			{granted.length > 0 ? (
+				<p className="card-meta">
+					은총으로 받음: {granted.map((g) => `${g.floor}층 ${g.gifts.map((x) => x.name).join(', ')}`).join(' · ')}
+				</p>
+			) : null}
 			<p className={css.tally}>
 				{tally.map((t) => (
 					<span key={t.name} className="tag tag-mark">
@@ -684,8 +794,8 @@ function HeldPanel({ view, keywords }: { view: NextView | null; keywords: string
 			{fusions.length > 0 ? (
 				<ul className={css.fusions}>
 					{fusions.map((f) => (
-						<li key={`${f.floor}-${f.round}-${f.result.id}`}>
-							{f.floor}층 · <strong>{f.result.name}</strong> <span className="card-meta">← {f.consumed.join(' + ')}</span>
+						<li key={`${f.floor}-${f.result.id}`}>
+							{f.floor}층 상점 · <strong>{f.result.name}</strong> <span className="card-meta">← {f.consumed.join(' + ')}</span>
 						</li>
 					))}
 				</ul>

@@ -10,6 +10,7 @@
  *   6층 P2 · P3 · P6 · P7
  *
  * 편성: 12명(수감자 1–12), 출격 i1–i7, 그중 i1–i5 가 진동 부여.
+ * 시작 기프트 풀: 진동 → g4 · s1(s1 은 팩 밖).
  */
 import type { EngineData } from '@/lib/engine/v2/load';
 import type { Ability, AbilityCond } from '@/lib/engine/v2/ability';
@@ -72,6 +73,7 @@ export function fakeWorld(): World {
 		['g5', { keywordId: 'Burst', tier: 1, name: '파열 재료' }],
 		['g6', { keywordId: null, tier: null, name: '이엑스' }],
 		['R1', { keywordId: 'Vibration', tier: 4, name: '진동 결과' }],
+		['s1', { keywordId: 'Vibration', tier: 2, name: '진동 시작 하나' }],
 	]);
 	const identities: IdentityInfo[] = ids.map((id, n) => ({
 		id,
@@ -114,6 +116,7 @@ export function fakeWorld(): World {
 			['R1', `진동 결과 효과 ${'긴 글 '.repeat(40).trim()}`],
 		]),
 		identities,
+		startGifts: new Map([['VIBRATION', ['g4', 's1']]]),
 	};
 }
 

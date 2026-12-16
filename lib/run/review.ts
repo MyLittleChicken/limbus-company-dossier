@@ -35,20 +35,20 @@ export const RULE_ITEMS: RuleItem[] = [
 	{
 		id: 'startGift',
 		title: '시작 기프트',
-		current: `덱 키워드 기프트 중 가장 낮은 등급(대개 1등급)에서 ${RULES.startGiftOffers}개를 보여 주고 1개 고른다.`,
+		current: `고른 시작 키워드의 시작 기프트 풀(DB start_gift, 키워드마다 2등급 3개)에서 ${RULES.startGiftPicks}개 고른다. 은총(쏟아지는 유성우 · 완전한 가능성)이 고르는 수를 더한다.`,
 		impact: '0층 보유가 달라지고, 그 뒤 합성 재료 · 팩 점수가 전부 따라 바뀐다.',
 	},
 	{
 		id: 'floorFlow',
 		title: '층 진행',
-		current: `층마다 팩 후보 ${RULES.packOffers}개 중 1개 → 그 팩에서 보상 ${RULES.giftPicksPerFloor}회(회마다 후보 ${RULES.giftOffers}개 중 1개).`,
+		current: `팩 후보 ${RULES.packOffers}개(은총이 더함) 중 1개 → 보상 ${RULES.giftPicksPerFloor - 1}회 → 상점 → 보스 보상 1회. 회마다 후보 ${RULES.giftOffers}개 중 1개.`,
 		impact: '층당 얻는 기프트 수 — 런 끝 보유 수 · 합성 횟수가 이 수에 비례한다.',
 	},
 	{
 		id: 'shop',
 		title: '상점',
-		current: '상점은 모형에 없다. 보상 3회로 근사한다.',
-		impact: '상점에서 원하는 기프트를 사는 길이 빠져 있다 — 엔진이 팩만으로 원하는 기프트를 노린다.',
+		current: '층마다 보스 직전에 한 번. 합성은 상점에서만, 되는 레시피는 전부 한다. 구매는 모형에 없다.',
+		impact: '상점 구매가 빠져 있다 — 엔진이 팩 보상만으로 원하는 기프트를 노린다.',
 	},
 	{
 		id: 'keywordWeight',
@@ -59,14 +59,15 @@ export const RULE_ITEMS: RuleItem[] = [
 	{
 		id: 'fusion',
 		title: '합성',
-		current: '재료가 다 모이면 그 자리에서 자동 합성한다. 재료는 사라지고, 사라진 재료는 다시 후보로 나올 수 있다.',
-		impact: '합성 점수 · 보유 목록 · 합성 결과물 수가 바뀐다.',
+		current: '상점에서만 한다. 재료는 사라지고, 사라진 재료는 다시 후보로 나오지 않는다.',
+		impact: '합성 시점 · 보유 목록 · 합성 결과물 수가 바뀐다.',
 	},
 	{
 		id: 'universal',
 		title: '범용 키워드 기프트',
-		current: '네뷸라이저 · 네잎클로버 · 명경지수 · 미적 감각은 키워드가 붙었어도 어느 덱에서나 켜진다고 본다.',
-		impact: '이 4개가 덱 밖 키워드로 꺼짐 처리되느냐가 갈린다.',
+		current:
+			'네뷸라이저는 늘 켜짐. 네잎클로버 · 명경지수는 출격에 호흡 인격이 있거나 네뷸라이저를 가졌을 때만, 미적 감각은 출격에 침잠 인격이 있거나 한겨울 밤의 악몽 · 고장난 나침반 · 서릿발 발자국을 가졌을 때만 켜짐. E.G.O 원천은 모형 밖.',
+		impact: '이 4개가 원천 없는 덱에서 꺼짐 처리되느냐가 갈린다.',
 	},
 ];
 

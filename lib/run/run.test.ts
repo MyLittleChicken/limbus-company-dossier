@@ -24,12 +24,14 @@ test('가짜 세계: 0층(시작 기프트) + 층 수만큼 걷고, 풀이 바�
 	assert.equal(run.steps.length, 7);
 	assert.deepEqual(run.steps.map((s) => s.floor), [0, 1, 2, 3, 4, 5, 6]);
 
-	// 0층 — 덱 키워드(진동) · 팩 전용 아님 · 최저 등급: g1 은 P1 전용이라 g4 하나뿐
+	// 0층 — 시작 키워드(진동)의 시작 풀 g4 · s1. g4 는 합성 재료라 앞선다
 	const f0 = run.steps[0]!;
-	assert.equal(f0.note, '시작 기프트');
+	assert.equal(f0.note, '시작');
+	assert.equal(f0.shop, undefined);
 	assert.deepEqual(f0.offeredPacks, []);
 	assert.equal(f0.gifts.length, 1);
-	assert.deepEqual(f0.gifts[0]!.offered, ['g4']);
+	assert.equal(f0.gifts[0]!.kind, 'start');
+	assert.deepEqual(f0.gifts[0]!.offered, ['g4', 's1']);
 	assert.equal(f0.gifts[0]!.chosen, 'g4');
 	assert.deepEqual(f0.heldAfter, ['g4']);
 
@@ -52,6 +54,8 @@ test('가짜 세계: 팩을 고르면 보상 3회 — 회마다 후보 ≤ 3 →
 	// 1층 P1(g1 · g3 · g4) — g4 는 시작에 집었다. 2회까지 집고 3회는 빈다
 	const f1 = run.steps[1]!;
 	assert.deepEqual(f1.gifts.map((r) => r.chosen), ['g1', 'g3', null]);
+	assert.deepEqual(f1.gifts.map((r) => r.kind), ['reward', 'reward', 'boss']);
+	assert.deepEqual(f1.shop, []);
 	assert.deepEqual(f1.gifts[2]!.offered, []);
 	assert.equal(f1.gifts[2]!.note, '기프트 후보 없음');
 	assert.equal(f1.note, '보상 3회부터 기프트 후보 없음');
@@ -67,19 +71,23 @@ test('가짜 세계: 팩을 고르면 보상 3회 — 회마다 후보 ≤ 3 →
 	}
 });
 
-test('가짜 세계: 재료가 다 모이면 바로 합성한다 — 결과물을 얻고 재료는 빠진다', () => {
+test('가짜 세계: 합성은 보스 직전 상점에서만 — 결과물을 얻고 재료는 빠지며 다시 안 나온다', () => {
 	const w = fakeWorld();
 	const run = simulateRun(w, fakeDeck(w), 1, engineChooser());
-	// 3층에서 g5 를 집으면 시작 기프트 g4 와 함께 R1
-	const f3 = run.steps[3]!;
-	const at = f3.gifts.findIndex((r) => r.fused);
-	assert.ok(at >= 0, '합성이 없다');
-	assert.deepEqual(f3.gifts[at]!.fused, [{ resultId: 'R1', consumed: ['g4', 'g5'] }]);
-	assert.ok(f3.heldAfter.includes('R1'));
-	assert.ok(!f3.heldAfter.includes('g4'));
-	// 결과물은 다시 안 만든다 — 재료가 다시 모여도
-	const all = run.steps.flatMap((s) => s.gifts.flatMap((r) => r.fused ?? []));
-	assert.equal(all.length, 1);
+	// 3층 보상에서 g5 를 집으면 시작 기프트 g4 와 함께 상점에서 R1
+	const at = run.steps.findIndex((s) => (s.shop ?? []).length > 0);
+	assert.ok(at > 0, '합성이 없다');
+	const f = run.steps[at]!;
+	assert.deepEqual(f.shop, [{ resultId: 'R1', consumed: ['g4', 'g5'] }]);
+	assert.ok(f.heldAfter.includes('R1'));
+	assert.ok(!f.heldAfter.includes('g4'));
+	// 재료는 그 층 보상 회(보스 전)에 집었다 — 상점 전에는 합성하지 않는다
+	assert.ok(f.gifts.some((r) => r.kind !== 'boss' && r.chosen === 'g5'));
+	// 쓴 재료는 뒤 층 후보에 다시 안 나온다
+	for (const s of run.steps.slice(at + 1)) {
+		for (const r of s.gifts) assert.ok(!r.offered.includes('g4') && !r.offered.includes('g5'), `${s.floor}층`);
+	}
+	assert.equal(run.steps.flatMap((s) => s.shop ?? []).length, 1);
 });
 
 test('합성: 레시피 재료가 다 있으면 만들고, 결과물을 이미 가졌거나 재료가 모자라면 안 만든다', () => {
@@ -182,19 +190,37 @@ test('후보: 덱 키워드 기프트는 무게 ×3 — 하나만 뽑으면 그�
 	assert.ok(g4 / n > 0.42 && g4 / n < 0.58, String(g4 / n));
 });
 
-test('시작 기프트: 덱 키워드 · 팩 전용 아님 · 결과물 아님 · 최저 등급에서 최대 3', () => {
+test('시작 기프트: 고른 키워드의 시작 풀 전부, 이미 고른 것은 빠진다', () => {
 	const w = fakeWorld();
-	w.gifts.set('v1', { keywordId: 'Vibration', tier: 1, name: '진동 하나' });
-	w.gifts.set('v2', { keywordId: 'Vibration', tier: 1, name: '진동 하나 둘' });
-	w.gifts.set('b1', { keywordId: 'Burst', tier: 1, name: '파열 하나' });
-	// 2등급 g4 는 1등급이 있으니 빠진다 · g1 은 전용
-	assert.deepEqual(offerStartGifts(w, 1, ['VIBRATION']).sort(), ['v1', 'v2']);
-	// 파열 1등급은 b1 · g5 — 1등급 넷 중 셋
-	const dual = offerStartGifts(w, 1, ['VIBRATION', 'BURST']);
-	assert.equal(dual.length, 3);
-	for (const g of dual) assert.ok(['b1', 'g5', 'v1', 'v2'].includes(g), g);
-	assert.deepEqual(dual, offerStartGifts(w, 1, ['VIBRATION', 'BURST']));
-	assert.deepEqual(offerStartGifts(w, 1, ['CHARGE']), []);
+	assert.deepEqual(offerStartGifts(w, 'VIBRATION', new Set()), ['g4', 's1']);
+	assert.deepEqual(offerStartGifts(w, 'VIBRATION', new Set(['g4'])), ['s1']);
+	assert.deepEqual(offerStartGifts(w, 'CHARGE', new Set()), []);
+});
+
+test('은총: 팩 후보 · 시작 기프트 고르는 수 · 3등급 고르기 · 받는 기프트가 런에 붙는다', () => {
+	const w = fakeWorld();
+	const deck = fakeDeck(w);
+	w.gifts.set('t3', { keywordId: 'Vibration', tier: 3, name: '진동 3등급' });
+	w.gifts.set('9991', { keywordId: 'None', tier: 1, name: '어두운 잔영' });
+	w.gifts.set('t1', { keywordId: 'None', tier: 1, name: '범용 1등급' });
+	const config = { graces: { 'star-of-the-beginning': 1, 'star-shower': 1, 'perfected-possibility': 1, 'moon-star-shop': 1 } };
+	const run = simulateRun(w, deck, 1, engineChooser(), 'A', config);
+	assert.equal(run.config.startKeyword, 'VIBRATION');
+	const f0 = run.steps[0]!;
+	// 완전한 가능성 1 — 9991 받음 · 시작 기프트 1 + 2(유성우 · 가능성) · 3등급 고르기 1
+	assert.deepEqual(f0.granted, ['9991']);
+	assert.deepEqual(f0.gifts.map((r) => r.kind), ['start', 'start', 'tier3']);
+	assert.deepEqual(f0.gifts[1]!.offered.length, 1, '두 번째 시작은 남은 하나');
+	// 3등급 진동 중 g1 은 P1 전용이라 빠진다
+	assert.deepEqual(f0.gifts[2]!.offered, ['t3']);
+	// 위성계 상점 1 — 1층 들어설 때 1등급 하나
+	const f1 = run.steps[1]!;
+	assert.equal(f1.granted?.length, 1);
+	assert.equal(w.gifts.get(f1.granted![0]!)!.tier, 1);
+	// 6층 팩 넷 — 3 + 2(시작의 별 · 완전한 가능성)지만 안 간 것만
+	assert.ok(run.steps[6]!.offeredPacks.length >= 3);
+	// 은총이 없으면 6층 후보는 최대 3
+	assert.ok(simulateRun(w, deck, 1, engineChooser()).steps[6]!.offeredPacks.length <= 3);
 });
 
 // ── 실 DB ─────────────────────────────────────────────────
@@ -214,14 +240,16 @@ test('런(실 DB): 0–15층 · 후보 ≤ 3 · 팩 안 겹침 · 보상 3회 ·
 		assert.equal(run.createdAt, undefined);
 		assert.equal(run.steps.length, 16);
 		assert.equal(run.steps[0]!.floor, 0);
-		// 시작 기프트 — 덱 키워드 · 1등급
+		// 시작 기프트 — 진동 시작 풀(2등급 3개)
 		const start = run.steps[0]!.gifts[0]!;
-		assert.equal(start.offered.length, RULES.startGiftOffers);
+		assert.deepEqual(start.offered, world!.startGifts.get('VIBRATION'));
+		assert.equal(start.offered.length, 3);
 		for (const g of start.offered) {
 			assert.equal(world!.gifts.get(g)!.keywordId?.toUpperCase(), 'VIBRATION');
-			assert.equal(world!.gifts.get(g)!.tier, 1);
+			assert.equal(world!.gifts.get(g)!.tier, 2);
 		}
 		const visited = new Set<string>();
+		const gone = new Set<string>();
 		let held: string[] = [];
 		for (const s of run.steps) {
 			assert.ok(s.offeredPacks.length <= RULES.packOffers, `${s.floor}층 팩 후보`);
@@ -234,8 +262,21 @@ test('런(실 DB): 0–15층 · 후보 ≤ 3 · 팩 안 겹침 · 보상 3회 ·
 				assert.ok(s.packRanking[0]!.why.length > 0);
 				assert.ok(s.gifts.length >= 1 && s.gifts.length <= RULES.giftPicksPerFloor, `${s.floor}층 보상 회`);
 			}
+			const applyShop = () => {
+				for (const x of s.shop ?? []) {
+					for (const m of x.consumed) assert.ok(held.includes(m), `${s.floor}층 합성 재료 ${m}`);
+					held = [...held.filter((m) => !x.consumed.includes(m)), x.resultId];
+					for (const m of x.consumed) gone.add(m);
+				}
+			};
+			let shopped = false;
 			for (const r of s.gifts) {
+				if (r.kind === 'boss') {
+					applyShop();
+					shopped = true;
+				}
 				assert.ok(r.offered.length <= RULES.giftOffers, `${s.floor}층 기프트 후보`);
+				for (const g of r.offered) assert.ok(!gone.has(g), `${s.floor}층 쓴 재료 ${g} 재등장`);
 				if (r.chosen === null) continue;
 				assert.ok(!world!.fusionResults.has(r.chosen), `${s.floor}층 결과물`);
 				assert.ok(!held.includes(r.chosen), `${s.floor}층 보유 재선택`);
@@ -243,11 +284,8 @@ test('런(실 DB): 0–15층 · 후보 ≤ 3 · 팩 안 겹침 · 보상 3회 ·
 				assert.equal(r.chosen, r.ranking[0]!.giftId);
 				assert.ok(r.ranking[0]!.why.length > 0);
 				held = [...held, r.chosen];
-				for (const x of r.fused ?? []) {
-					for (const m of x.consumed) assert.ok(held.includes(m), `${s.floor}층 합성 재료 ${m}`);
-					held = [...held.filter((m) => !x.consumed.includes(m)), x.resultId];
-				}
 			}
+			if (!shopped) applyShop();
 			assert.deepEqual(s.heldAfter, held);
 		}
 	}

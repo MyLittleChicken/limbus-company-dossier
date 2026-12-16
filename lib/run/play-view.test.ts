@@ -125,6 +125,11 @@ test('nextUnplayed — 지금 다음부터 한 바퀴, 짤 수 없는 덱 · 진
 
 // ── 되돌리기 ─────────────────────────────────────────────────
 
+test('undoLast — 0층에 시작 기프트가 여럿이면 하나씩 뺀다', () => {
+	assert.deepEqual(undoLast([{ pack: null, gifts: ['a', 'b'] }]), [{ pack: null, gifts: ['a'] }]);
+	assert.deepEqual(undoLast([{ pack: null, gifts: ['a'] }]), []);
+});
+
 test('undoLast — 보상 회 → 팩 → 앞 층 보상 → … → 시작 기프트, 층을 가리지 않는다', () => {
 	let c: PlayChoice[] = [
 		{ pack: null, gifts: ['s'] },

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { PrismaClient } from '../../src/v2/generated/client.js';
 import { NO_DB, canonicalReachable } from '../../src/v2/canonical/db-available.js';
 import { loadWorld } from './world';
-import { KEYWORDS } from './rules';
+import { GRACE_EFFECTS, KEYWORDS } from './rules';
 
 const prisma = new PrismaClient();
 after(async () => { await prisma.$disconnect(); });
@@ -75,4 +75,38 @@ test('세계: 두 번 적재하면 같은 구조다', DB, async () => {
 			recipes: w.data.recipes,
 		});
 	assert.equal(dump(again), dump(world!));
+});
+
+test('세계: 시작 기프트 풀은 키워드마다 2등급 3개 · 은총 효과 표는 DB 원문과 맞다', DB, async () => {
+	for (const k of KEYWORDS) {
+		const pool = world!.startGifts.get(k) ?? [];
+		assert.equal(pool.length, 3, k);
+		for (const id of pool) assert.equal(world!.gifts.get(id)?.tier, 2, `${k} ${id}`);
+	}
+	const rows = await prisma.$queryRawUnsafe<Array<{ id: string; descs: unknown }>>(
+		`select grace_id as id, descs from canonical.grace_text where locale = 'en'`,
+	);
+	const text = new Map(rows.map((r) => [r.id, JSON.stringify(r.descs)]));
+	for (const [id, g] of Object.entries(GRACE_EFFECTS)) {
+		const t = text.get(id);
+		assert.ok(t, `${id} 가 DB 에 없다`);
+		const levels = JSON.parse(t) as unknown[][];
+		assert.equal(levels.length, g.levels.length, id);
+		g.levels.forEach((e, n) => {
+			const line = JSON.stringify(levels[n]);
+			if (e.packOffers) assert.ok(line.includes(`Theme Pack Selection +${e.packOffers}`), `${id} ${n + 1} 팩`);
+			if (e.startPicks) assert.ok(line.includes(`Starting E.G.O Gift Choice +${e.startPicks}`), `${id} ${n + 1} 시작`);
+			if (e.chooseTier3) assert.ok(line.includes(`gain ${e.chooseTier3} Tier 3 E.G.O Gift(s) of your choice`), `${id} ${n + 1} 3등급`);
+			for (const gift of e.gifts ?? []) assert.ok(line.includes(`giftname:${gift}`), `${id} ${n + 1} ${gift}`);
+			for (const gr of e.grants ?? []) assert.ok(line.includes(`Floor ${gr.floor}`) && line.includes(`Tier ${gr.tier}`), `${id} ${n + 1} ${gr.floor}층`);
+		});
+	}
+	// 범용 키워드 기프트 원천 — 이름이 맞다
+	for (const [id, name] of Object.entries({ '9059': '한겨울 밤의 악몽', '9095': '고장난 나침반', '9410': '서릿발 발자국' })) {
+		const row = await prisma.$queryRawUnsafe<Array<{ name: string }>>(
+			`select name from canonical.gift_stage_text where gift_id = $1 and level = 0 and locale = 'ko'`,
+			id,
+		);
+		assert.equal(row[0]?.name, name, id);
+	}
 });

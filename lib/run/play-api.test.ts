@@ -114,7 +114,8 @@ test('next — 지금 자리의 후보만 내고 엔진 순위 · 점수 · 근�
 	assert.equal(s0.body.floor, 0);
 	assert.equal(s0.body.stage, 'start');
 	assert.equal(s0.body.rounds, 3);
-	assert.deepEqual((s0.body.offeredGifts as Array<{ id: string }>).map((g) => g.id), ['g4']);
+	assert.deepEqual((s0.body.offeredGifts as Array<{ id: string }>).map((g) => g.id), ['g4', 's1']);
+	assert.equal(s0.body.kind, 'start');
 
 	const start: PlayChoice = { pack: null, gifts: ['g4'] };
 	const r = await next([start]);
@@ -236,4 +237,29 @@ test('끝까지 진행 → save 가 B 기록과 비교를 var/play/<seed>/<key>-
 	} finally {
 		rmSync(root, { recursive: true, force: true });
 	}
+});
+
+test('next · save — 은총 설정이 런에 붙고, A 경로도 같은 설정으로 센다', async () => {
+	const root = mkdtempSync(join(tmpdir(), 'play-config-'));
+	const c = ctx(root);
+	const config = { graces: { 'star-shower': 1 }, startKeyword: 'VIBRATION' };
+	const s0 = (await handlePlay({ op: 'next', deckKey: 'VIBRATION', seed: 1, config, choices: [] }, c)) as {
+		status: number;
+		body: { config: { graces: Record<string, number>; startKeyword: string }; configLabel: string; kind: string };
+	};
+	assert.equal(s0.status, 200);
+	assert.equal(s0.body.config.startKeyword, 'VIBRATION');
+	assert.match(s0.body.configLabel, /쏟아지는 유성우 1/);
+	// 시작 기프트 둘 — 첫째를 고르면 둘째도 시작 기프트(남은 하나)
+	const s1 = (await handlePlay({ op: 'next', deckKey: 'VIBRATION', seed: 1, config, choices: [{ pack: null, gifts: ['g4'] }] }, c)) as {
+		body: { floor: number; kind: string; offeredGifts: Array<{ id: string }> };
+	};
+	assert.equal(s1.body.floor, 0);
+	assert.equal(s1.body.kind, 'start');
+	assert.deepEqual(s1.body.offeredGifts.map((g) => g.id), ['s1']);
+	// 고를 수 있는 회보다 많으면 400 · 모형에 없는 은총 · 덱 밖 시작 키워드도 400
+	const bad = (b: unknown) => handlePlay(b, c).then((r) => r.status);
+	assert.equal(await bad({ op: 'next', deckKey: 'VIBRATION', seed: 1, config, choices: [{ pack: null, gifts: ['g4', 's1', 'g1'] }] }), 400);
+	assert.equal(await bad({ op: 'next', deckKey: 'VIBRATION', seed: 1, config: { graces: { nope: 1 } }, choices: [] }), 400);
+	assert.equal(await bad({ op: 'next', deckKey: 'VIBRATION', seed: 1, config: { graces: {}, startKeyword: 'BURST' }, choices: [] }), 400);
 });

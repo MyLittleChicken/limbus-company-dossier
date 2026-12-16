@@ -5,7 +5,9 @@ import { canonical } from '@/lib/db-canonical';
 import { loadEngineData, type EngineData } from '@/lib/engine/v2/load';
 import { floorRangeCovers } from '@/lib/queries/canonical/floor-range';
 import { identityAxes } from '@/lib/mcp/axes';
-import { KEYWORDS, RULES, type Keyword } from './rules';
+import { GRACE_EFFECTS, KEYWORDS, RULES, type Keyword } from './rules';
+
+const keywordSetOf = new Set<string>(KEYWORDS);
 import { stripMarkup } from './play-view';
 import strengthTable from './data/identity-strength.json';
 
@@ -46,6 +48,8 @@ export interface World {
 	 */
 	giftEffects: Map<string, string>;
 	identities: IdentityInfo[];
+	/** 키워드 → 시작 기프트 풀(`start_gift`, id 순). 은총 · 시작 기프트로 받는 기프트도 `gifts` 에 든다 */
+	startGifts: Map<Keyword, string[]>;
 }
 
 const STRENGTH = strengthTable as Record<string, number>;
@@ -118,6 +122,27 @@ export async function loadWorld(): Promise<World> {
 		}
 	}
 
+	// 시작 기프트 · 은총 기프트 — 팩 밖일 수 있어 따로 읽어 `gifts` 에 더한다
+	const startRows = await canonical.startGift.findMany({ orderBy: [{ keywordId: 'asc' }, { giftId: 'asc' }] });
+	const startGifts = new Map<Keyword, string[]>();
+	for (const r of startRows) {
+		const k = r.keywordId.toUpperCase();
+		if (!keywordSetOf.has(k)) continue;
+		startGifts.set(k as Keyword, [...(startGifts.get(k as Keyword) ?? []), r.giftId]);
+	}
+	const graceGiftIds = Object.values(GRACE_EFFECTS).flatMap((g) => g.levels.flatMap((l) => l.gifts ?? []));
+	const extraIds = [...new Set([...startRows.map((r) => r.giftId), ...graceGiftIds])].filter((id) => !gifts.has(id));
+	const extraRows = await canonical.gift.findMany({
+		where: { id: { in: extraIds } },
+		orderBy: { id: 'asc' },
+		select: { id: true, keywordId: true, tier: true, stages: { where: { level: 0 }, include: { texts: true } } },
+	});
+	for (const g of extraRows) {
+		gifts.set(g.id, { keywordId: g.keywordId, tier: g.tier, name: pickKo(g.stages[0]?.texts ?? [])?.name ?? g.id });
+		const effect = descKo(g.stages[0]?.texts ?? []);
+		if (effect) giftEffects.set(g.id, effect);
+	}
+
 	const exclusiveRows = await canonical.giftExclusivePack.findMany({
 		where: { packId: { in: packIds } },
 		select: { giftId: true, packId: true },
@@ -181,5 +206,6 @@ export async function loadWorld(): Promise<World> {
 		resultNames,
 		giftEffects,
 		identities,
+		startGifts,
 	};
 }

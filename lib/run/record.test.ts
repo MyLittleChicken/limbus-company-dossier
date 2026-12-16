@@ -37,7 +37,8 @@ function checkRun(w: World, deck: Deck, seed: number): string {
 	assert.equal(deckRows.length, 12);
 	assert.deepEqual(deckRows.map((r) => r[0]), Array.from({ length: 12 }, (_, n) => String(n + 1)));
 
-	assert.ok(md.includes('상점 미모형 — 층당 보상 3회로 근사'), '규칙 가정');
+	assert.ok(md.includes('상점 구매 미모형'), '규칙 가정');
+	assert.ok(md.includes('설정: 은총 없음 · 시작 키워드'), '설정');
 	const floorRows = tableRows(md, '층별 선택');
 	// 0층(시작 기프트) 부터 끝 층까지 빠짐없이
 	assert.deepEqual([...new Set(floorRows.map((r) => r[0]))], Array.from({ length: w.floors + 1 }, (_, n) => String(n)));
@@ -61,12 +62,12 @@ test('기록: 가짜 세계 — 편성 12행 · 층 표 · 빈 「왜」 없음 
 	const rows = tableRows(md, '층별 선택');
 	assert.ok(rows.find((r) => r[0] === '2' && r[1] === '팩')![4]!.includes('후보 없음'));
 	assert.ok(rows.find((r) => r[0] === '4' && r[1] === '보상 1')![4]!.includes('기프트 후보 없음'));
-	const fused = rows.find((r) => r[1] === '합성')!;
+	const fused = rows.find((r) => r[1] === '상점 합성')!;
 	assert.equal(fused[0], '3');
 	assert.equal(fused[3], '진동 결과');
 	assert.ok(fused[4]!.includes('진동 재료 + 파열 재료 소모'), fused[4]);
 	assert.match(md, /합성 1회/);
-	assert.match(md, /\| 진동 결과 \| 진동 \| 4등급 \| 3층 합성 \|/);
+	assert.match(md, /\| 진동 결과 \| 진동 \| 4등급 \| 3층 상점 합성 \|/);
 });
 
 test('기록: 실 DB 진동 덱 시드 1 — 1–15층', DB, () => {
