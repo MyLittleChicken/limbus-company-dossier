@@ -21,11 +21,17 @@ test('세계: 인격 195 · 체급 전부 측정', DB, () => {
 	assert.equal(world!.identities.filter((i) => i.strengthMeasured).length, 195);
 });
 
-test('세계: 키워드별 부여 인격 수가 실측과 같다', DB, () => {
-	const expected = { COMBUSTION: 28, LACERATION: 53, VIBRATION: 36, BURST: 50, SINKING: 32, BREATH: 41, CHARGE: 25 };
-	for (const k of KEYWORDS) {
-		assert.equal(world!.identities.filter((i) => i.tag.includes(k)).length, expected[k], k);
-	}
+test('세계: 인격 키워드가 게임의 인격 키워드 목록(예외 제외)과 같다 — 새 인격이 빠지면 여기서 걸린다', DB, async () => {
+	const listed = await prisma.$queryRawUnsafe<Array<{ id: string; k: string }>>(
+		// axis_restrict = 「인격 취급은 이 축으로만」 — 그 인격에 tag 제한이 있으면 제한된 축만 남긴다
+		`select k.identity_id as id, upper(k.keyword_id) as k from canonical.identity_keyword k
+		 where not exists (select 1 from canonical.axis_restrict r where r.identity_id = k.identity_id and r.affects in ('tag', 'both'))
+		    or exists (select 1 from canonical.axis_restrict r where r.identity_id = k.identity_id and r.affects in ('tag', 'both') and r.axis_id = upper(k.keyword_id))`,
+	);
+	const want = new Set(listed.filter((r) => (KEYWORDS as readonly string[]).includes(r.k)).map((r) => `${r.id}|${r.k}`));
+	const have = new Set(world!.identities.flatMap((i) => i.tag.map((k) => `${i.id}|${k}`)));
+	assert.deepEqual([...want].filter((x) => !have.has(x)), [], '엔진에 빠진 쌍');
+	assert.deepEqual([...have].filter((x) => !want.has(x)), [], '게임 목록에 없는 쌍');
 });
 
 test('세계: 합성 결과물 · 이름 · 결정성', DB, () => {
