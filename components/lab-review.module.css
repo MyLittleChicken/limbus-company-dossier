@@ -1,0 +1,190 @@
+/* 확인(/lab/review) 전용. 색 · 선 · 글꼴은 사이트 토큰만 쓴다 — 새 규칙을 세우지 않는다. */
+.root {
+	display: flex;
+	flex-direction: column;
+	gap: var(--gap-md, 16px);
+}
+.root select {
+	background: var(--surface-1);
+	border: 1px solid var(--line);
+	color: var(--ink);
+	padding: var(--sp-3) var(--sp-4);
+	font: inherit;
+	font-size: var(--fs-sm);
+}
+.bar {
+	position: sticky;
+	top: 0;
+	z-index: 2;
+	background: var(--surface-0, var(--bg));
+	padding-block: 8px;
+}
+.count {
+	color: var(--ink-muted);
+	font-size: var(--fs-xs, 0.75rem);
+}
+.spacer {
+	flex: 1;
+}
+.field {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--gap-sm);
+	font-size: var(--fs-sm);
+	color: var(--ink-muted);
+}
+.error {
+	color: var(--alert);
+	font-size: var(--fs-sm);
+}
+.warn {
+	color: var(--alert);
+	font-size: var(--fs-sm);
+}
+.list {
+	list-style: none;
+	padding: 0;
+	margin: 0;
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
+}
+.item {
+	border: 1px solid var(--line);
+	border-left-width: 3px;
+	background: var(--surface-1);
+	padding: 10px 14px;
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+}
+.item h4,
+.floor h4 {
+	margin: 0;
+}
+.item p {
+	margin: 0;
+}
+.item[data-v='ok'] {
+	border-left-color: var(--ink-muted);
+}
+.item[data-v='wrong'] {
+	border-left-color: var(--alert);
+}
+.item[data-v='unsure'] {
+	border-left-style: dashed;
+}
+.choice {
+	display: inline-flex;
+	gap: 6px;
+	flex-wrap: wrap;
+}
+.memo {
+	width: 100%;
+	resize: vertical;
+	font: inherit;
+	font-size: var(--fs-sm);
+}
+.evidence {
+	margin: 0;
+	padding-left: 18px;
+	font-size: var(--fs-sm);
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+}
+.verdictRow {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	margin-bottom: 8px;
+}
+.slots {
+	margin: 0;
+	padding: 0;
+	list-style: none;
+	font-size: var(--fs-sm);
+}
+.slots li[data-backup] {
+	opacity: 0.7;
+}
+.floors {
+	list-style: none;
+	padding: 0;
+	margin: 0;
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+}
+.floor {
+	border: 1px solid var(--line);
+	background: var(--surface-1);
+	padding: 10px 14px;
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	font-size: var(--fs-sm);
+}
+.floor[data-flag] {
+	border-color: var(--alert);
+}
+.floor summary {
+	cursor: pointer;
+}
+.ranks {
+	margin: 6px 0 0;
+	padding-left: 18px;
+}
+.ranks li[data-chosen] > b {
+	text-decoration: underline;
+}
+.why {
+	margin: 2px 0 6px;
+	padding-left: 16px;
+	color: var(--ink-muted);
+}
+.rounds {
+	list-style: none;
+	padding: 0;
+	margin: 0;
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+}
+.offer,
+.picked {
+	display: inline-block;
+	margin-right: 8px;
+	padding: 0 6px;
+	border: 1px solid var(--line);
+}
+.offer {
+	color: var(--ink-muted);
+}
+.picked {
+	border-color: var(--ink);
+	font-weight: 600;
+}
+.fused {
+	margin: 2px 0 0;
+	color: var(--ink-muted);
+}
+.floorMemo {
+	width: 100%;
+	font-size: var(--fs-sm);
+}
+.tableWrap {
+	overflow-x: auto;
+}
+.table {
+	border-collapse: collapse;
+	width: 100%;
+	font-size: var(--fs-sm);
+}
+.table th,
+.table td {
+	border-bottom: 1px solid var(--line);
+	padding: 4px 8px;
+	text-align: left;
+	white-space: nowrap;
+}
