@@ -113,3 +113,22 @@ test('removed source identity holds shared skill/passive roots and every descend
  await preserveMissingIdentityDependencies({} as never,tables,['fresh'],new Set(['fresh']),new Meta());
  assert.deepEqual(tables,unchanged);
 });
+
+test('소속 보강 — 게임이 소속으로 부르는 UnitKeyword 를 이름 그대로 소속 어휘에 더한다', async () => {
+ const {withUnitKeywordAssociations}=await import('./adapter.js');
+ const mjAssoc:RawIndex=new Map([['CINQ',{name:'Cinq Association',nameKo:'섕크 협회'}]]);
+ const en:RawIndex=new Map([['UnitKeyword_WEDGE',{content:'Wedge Office'}],['UnitKeyword_SISYPHE',{content:'Sisyphe'}],['UnitKeyword_CINQ',{content:'Cinq (loc)'}]]);
+ const ko:RawIndex=new Map([['UnitKeyword_WEDGE',{content:'쐐기 사무소'}]]);
+ const out=withUnitKeywordAssociations(mjAssoc,{en,ko},['WEDGE','SISYPHE','CINQ','LE_NOIR']);
+ assert.deepEqual(out.get('WEDGE'),{name:'Wedge Office',nameKo:'쐐기 사무소'});
+ assert.deepEqual(out.get('SISYPHE'),{name:'Sisyphe'}); // ko 가 없으면 ko 이름을 짓지 않는다
+ assert.deepEqual(out.get('CINQ'),{name:'Cinq Association',nameKo:'섕크 협회'}); // mj 가 이긴다
+ assert.equal(out.has('LE_NOIR'),false); // en 이름이 없으면 태그와 못 맞춘다 — 만들지 않는다
+ assert.equal(mjAssoc.has('WEDGE'),false); // 입력을 고치지 않는다
+ // 보강한 어휘로 태그가 소속이 되고, 그 태그는 unit keyword 로 가지 않는다
+ const mj:RawIndex=new Map(),details:RawIndex=new Map();
+ supplement(mj,details,new Map(),new Map(),new Map([['11017',{sinnerId:10,rank:3,tags:['Fixer','Wedge Office'],skillTypes:[]}]]),new Map([['11017',{}]]),
+  {associations:out,unitKeywords:new Map([['UnitKeyword_WEDGE',{content:'Wedge Office'}],['UnitKeyword_FIXER',{content:'Fixer'}]])});
+ assert.deepEqual(mj.get('11017')?.['associations'],['WEDGE']);
+ assert.deepEqual(details.get('11017')?.['unitKeywords'],['FIXER']);
+});
