@@ -9,6 +9,7 @@
 import { PrismaClient } from './generated/client.js';
 import { liveRowCount } from './schema-ops.js';
 import { readAuthored, unknownRefs, type KnownIds, knownIdsOf } from './authored.js';
+import { checkDerived } from './derived.js';
 
 interface Check {
 	name: string;
@@ -842,9 +843,12 @@ async function main(): Promise<void> {
 			) t WHERE "desc" ~ '\\[[A-Za-z]' GROUP BY locale`;
 		const tokenOf = (locale: string) =>
 			Number(tokens.find((r) => r.locale === locale)?.n ?? 0n);
-		eq('한국어에 남은 표제어 표기 (사전에 이름이 없다)', tokenOf('ko'), 35);
+		// 표시 사전이 표제어(term_text) 위에 상태 이름(status_text)을 같은 로케일로 채운다
+		// (markup.ts displayDictionaries). 그 전엔 ko 365 · ja 3,903 이 원문 토큰으로 남았다.
+		// 남는 것은 이름이 없는 토큰뿐이고, ko · ja 에는 지금 그런 것이 없다
+		eq('한국어에 남은 표제어 표기 (사전에 이름이 없는 것만)', tokenOf('ko'), 0);
 		eq('영어에 남은 표제어 표기 (게임 표기 포함)', tokenOf('en'), 4_105);
-		eq('일본어에 남은 표제어 표기 (사전이 ko·en 뿐이다)', tokenOf('ja'), 4_331);
+		eq('일본어에 남은 표제어 표기 (사전에 이름이 없는 것만)', tokenOf('ja'), 0);
 		eq('status_category', await prisma.statusCategory.count(), 163);
 		eq('sin_info', await prisma.sinInfo.count(), 7);
 		eq('sin_text', await prisma.sinText.count(), 14);
@@ -876,25 +880,22 @@ async function main(): Promise<void> {
 		});
 
 		// ── 스펙 6절 — 코인 토큰이 그래프 투영 준비를 끝냈나 ──────────
+		// **2026-12-16 부터 kind 가 셋이다.** status(부여·획득) · mention(조건·소모로만
+		// 언급) · timing. 맨 낱말 표기(「Inflict 2 Bleed」)도 읽는다(tokens.ts). 옛 기준값
+		// 「상태 189종 · 시점 26종 · FK 12,521」은 대괄호만 읽던 시절의 수라 버리고,
+		// 저장된 표가 지금 기본 표로 다시 계산한 값과 같은지를 본다(아래 파생 표 검사)
 		const byKind = await prisma.$queryRaw<Array<{ kind: string; n: bigint; kinds: bigint }>>`
 			SELECT kind, count(*)::bigint AS n, count(DISTINCT token)::bigint AS kinds
 			FROM canonical.coin_token GROUP BY kind
 		`;
-		const st = byKind.find((r) => r.kind === 'status');
-		const tm = byKind.find((r) => r.kind === 'timing');
 		checks.push({
-			name: '코인 토큰이 상태 189 · 시점 26 으로 갈린다',
-			ok: Number(st?.kinds ?? 0n) === 189 && Number(tm?.kinds ?? 0n) === 26,
-			detail: `상태 ${Number(st?.kinds ?? 0n)}종 ${Number(st?.n ?? 0n)}건 · 시점 ${Number(tm?.kinds ?? 0n)}종 ${Number(tm?.n ?? 0n)}건`,
+			name: '코인 토큰이 status · mention · timing 셋으로만 갈린다',
+			ok: byKind.length === 3 && byKind.every((r) => ['status', 'mention', 'timing'].includes(r.kind)),
+			detail: byKind.map((r) => `${r.kind} ${Number(r.kinds)}종 ${Number(r.n)}건`).join(' · '),
 		});
 
-		const tokenFk = await prisma.coinToken.count({ where: { statusId: { not: null } } });
-		const tokenStatus = await prisma.coinToken.count({ where: { kind: 'status' } });
-		checks.push({
-			name: 'status 토큰 전건이 FK 를 갖는다',
-			ok: tokenFk === tokenStatus && tokenFk === 12_521,
-			detail: `${tokenFk} / ${tokenStatus} (12,521 기대)`,
-		});
+		// ── 파생 표 — 갱신기가 적용 직후에 돌리는 것과 같은 검사(derived.ts) ──
+		checks.push(...await checkDerived(prisma));
 
 		// E.G.O·인격의 상태 연결이 100 % 걸렸다 — 결손이 0이어야 한다
 		eq(

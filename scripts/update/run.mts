@@ -7,6 +7,7 @@ import {collect,verifyDownload} from '../../src/update/fetch.js';
 import {buildCandidate} from '../../src/update/candidate.js';
 import {validateCandidate,validateCandidateReferences,validateCandidateAssets} from '../../src/update/validate.js';
 import {applyCandidate} from '../../src/update/apply.js';
+import {rebuildDerived,checkDerived} from '../../src/v2/derived.js';
 import {validateTextTokens} from '../../src/update/token-validation.js';
 import {publishAssets} from '../../src/update/publish.js';
 
@@ -53,7 +54,18 @@ try{
    await appendFile(join(staging,'asset-journal.jsonl'),JSON.stringify({runId,at:new Date().toISOString(),...event})+'\n');
    report['images']={added:event['added'],changed:event['changed'],unchanged:event['unchanged'],lastState:event['state']};
   });
-  report['rowsProcessed']=await db.$transaction(tx=>applyCandidate(tx,candidate),{timeout:120000,maxWait:10000});
+  // 기본 표를 적용한 같은 트랜잭션에서 파생 표(identity_axis · axis_restrict · coin_token)를
+  // 다시 만들고 검사한다. 하나라도 어긋나면 통째로 되돌린다 — 파생 표 없이 들어온 인격
+  // 11명(2026-08-20 이후)이 덱 빌더에서 안 보였던 일을 막는다(src/v2/derived.ts)
+  report['rowsProcessed']=await db.$transaction(async tx=>{
+   const applied=await applyCandidate(tx,candidate);
+   const derived=await rebuildDerived(tx);
+   const derivedChecks=await checkDerived(tx);
+   report['derived']={...derived,checks:derivedChecks};
+   const failed=derivedChecks.filter(c=>!c.ok);
+   if(failed.length)throw Error(`derived tables inconsistent: ${failed.map(c=>`${c.name} (${c.detail})`).join('; ')}`);
+   return applied;
+  },{timeout:300000,maxWait:10000});
   committed=true;report['committed']=true;
  }
  Object.assign(report,{status:committed?'applied':'validated',finishedAt:new Date().toISOString()});await saveReport();
