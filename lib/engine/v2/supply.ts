@@ -13,7 +13,7 @@ import type { Squad } from './types.js';
 export interface SupplyTables {
 	/** 게임이 그 인격을 그 축으로 분류하는가 — identity_axis */
 	axisTag: Map<string, Set<string>>;
-	/** 스킬이 실제로 그 상태를 주는가 — coin_token */
+	/** 기본 스킬(동기화 4)이 그 상태를 부여·획득하는가 — coin_token · 특수 키워드 포함(skill-axis.ts) */
 	axisSkill: Map<string, Set<string>>;
 	association: Map<string, Set<string>>;
 	/** identity_unit_keyword 다. identity_keyword 가 아니다 — 후자는 축 7종뿐이다 */

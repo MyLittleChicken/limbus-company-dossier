@@ -17,15 +17,12 @@
  * (`chain.ts`)가 아직 쓴다.
  */
 import { PrismaClient } from '../../../src/v2/generated/client.js';
+import { readSkillAxis } from '../../../src/v2/derived.js';
 import type { Ability, AbilityCond } from './ability.js';
 import type { EffectRef } from './chain.js';
 import type { Recipe } from './fusion.js';
 import type { SupplyTables } from './supply.js';
 import type { Capability, TriggerRef } from './types.js';
-
-/** 절 조건이 세는 축. `coin_token` 은 어휘가 훨씬 넓어 이 여덟만 걸러야 한다 */
-const AXES = ['COMBUSTION', 'LACERATION', 'BURST', 'BREATH',
-	'VIBRATION', 'SINKING', 'CHARGE', 'BULLET'];
 
 export interface EngineData {
 	capabilities: Capability[];
@@ -61,7 +58,7 @@ function group<T, V>(rows: T[], key: (r: T) => string, val: (r: T) => V): Map<st
 
 export async function loadEngineData(prisma: PrismaClient): Promise<EngineData> {
 	const [caps, refs, giftTrigger, giftEffect, effectRef, fusionSlot, fusionOption,
-		abilityRows, condRows, supplyRows] =
+		abilityRows, condRows, supplyRows, skillAxis] =
 		await Promise.all([
 			prisma.$queryRaw<Capability[]>`
 				SELECT identity_id AS "identityId", ref_kind AS "refKind",
@@ -101,19 +98,15 @@ export async function loadEngineData(prisma: PrismaClient): Promise<EngineData> 
 			/**
 			 * 공급 표를 한 질의로 모은다 — 갈래를 `k` 로 구분해 왕복을 줄인다.
 			 *
-			 * `axisSkill` 이 `coin_token` 을 여덟 축으로 거르는 이유는 그 표의
-			 * 어휘가 훨씬 넓기 때문이다(500종 넘는 토큰). 거르지 않으면 축이
-			 * 아닌 것이 축 자리에 들어온다.
+			 * `axisSkill`(스킬 층)은 여기 없다 — 아래 `readSkillAxis` 가 따로 만든다.
+			 * 전에는 모든 스킬 · 모든 동기화의 coin_token 중 이름이 축과 같은 토큰을
+			 * 셌다. 추가·변신·반격 스킬과 조건 언급까지 들어가 과대였고, 특수 키워드
+			 * (홍매화 · 못 · 맥동 …)와 맨 낱말 표기(「Inflict 2 Bleed」)는 놓쳤다.
 			 */
 			prisma.$queryRaw<Array<{ k: string; v: string; identityId: string }>>`
 				SELECT 'axisTag' AS k, axis_id AS v, identity_id AS "identityId"
 				  FROM canonical.identity_axis
 				  WHERE gate_kind = 'always' AND affects IN ('tag','both')
-				UNION ALL
-				SELECT DISTINCT 'axisSkill', upper(c.token), i.identity_id
-				  FROM canonical.identity_skill i
-				  JOIN canonical.coin_token c ON c.skill_id = i.skill_id
-				  WHERE upper(c.token) = ANY(${AXES})
 				UNION ALL
 				SELECT 'association', association_id, identity_id
 				  FROM canonical.identity_association
@@ -136,6 +129,9 @@ export async function loadEngineData(prisma: PrismaClient): Promise<EngineData> 
 				  FROM canonical.identity_skill i JOIN canonical.skill_stage s ON s.skill_id = i.skill_id
 				  WHERE s.coin_value < 0
 			`,
+			// 스킬 층 — 기본 스킬 1·2·3 · 동기화 4 · 부여·획득만 · 특수 키워드 포함 ·
+			// skill 채널 축 제한 적용. 규칙과 근거는 src/v2/canonical/skill-axis.ts 머리말
+			readSkillAxis(prisma),
 		]);
 
 	const refsByTrigger = group(refs, (r) => r.triggerId, (r) => r);
@@ -200,9 +196,18 @@ export async function loadEngineData(prisma: PrismaClient): Promise<EngineData> 
 		}
 		return m;
 	};
+	const skillAxisBucket = (rows: Array<{ identityId: string; axisId: string }>): Map<string, Set<string>> => {
+		const m = new Map<string, Set<string>>();
+		for (const r of rows) {
+			const set = m.get(r.axisId) ?? new Set<string>();
+			set.add(r.identityId);
+			m.set(r.axisId, set);
+		}
+		return m;
+	};
 	const supply: SupplyTables = {
 		axisTag: bucket('axisTag'),
-		axisSkill: bucket('axisSkill'),
+		axisSkill: skillAxisBucket(skillAxis.rows),
 		association: bucket('association'),
 		unitKeyword: bucket('unitKeyword'),
 		sin: bucket('sin'),
