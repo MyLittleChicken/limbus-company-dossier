@@ -92,3 +92,35 @@ export function substituteTokens(
 	});
 	return { text: stripMarkup(out), misses };
 }
+
+/**
+ * 로케일별 표시 사전 — term 이름이 먼저이고, term 에 없는 키만 상태 표시명으로 채운다.
+ *
+ * **전체 적재기와 실시간 갱신기가 같이 쓴다.** 전에는 둘 다 term 만 사전에 넣어
+ * term 이 아닌 상태(`[ChargeRougeAlly]` 맥동 등)가 ko 스킬 설명 278행 · 패시브 37행에
+ * 날것으로 남았다(2026-12-16 감사 5.4).
+ *
+ * 같은 로케일 이름만 쓴다. 다른 로케일 이름을 빌리지 않고, 빈 이름은 넣지 않는다 —
+ * 사전에 없는 표기는 `substituteTokens` 가 원문 그대로 둔다(이름을 짓지 않는다).
+ */
+export function displayDictionaries(
+	terms: ReadonlyArray<{ termId: string; locale: string; name: string }>,
+	statuses: ReadonlyArray<{ statusId: string; locale: string; name: string }>,
+): Map<string, Map<string, string>> {
+	const out = new Map<string, Map<string, string>>();
+	const dictOf = (locale: string): Map<string, string> => {
+		let d = out.get(locale);
+		if (d === undefined) {
+			d = new Map();
+			out.set(locale, d);
+		}
+		return d;
+	};
+	for (const t of terms) dictOf(t.locale).set(t.termId, t.name);
+	for (const s of statuses) {
+		if (s.name.trim() === '') continue;
+		const d = dictOf(s.locale);
+		if (!d.has(s.statusId)) d.set(s.statusId, s.name);
+	}
+	return out;
+}

@@ -9,8 +9,8 @@ import { buildEgos } from '../v2/canonical/egos.js';
 import { buildStatuses } from '../v2/canonical/statuses.js';
 import { buildSinners } from '../v2/canonical/sinners.js';
 import { Meta } from '../v2/canonical/meta.js';
-import { descOf } from '../v2/canonical/markup.js';
-import { supplement,supplementEgos,obj } from './adapter.js';
+import { descOf, displayDictionaries } from '../v2/canonical/markup.js';
+import { supplement,supplementEgos,obj,withUnitKeywordAssociations } from './adapter.js';
 import type { UpdateManifest } from './fetch.js';
 export type Row=Record<string,unknown>;
 export interface Candidate { tables:Record<string,Row[]>; meta:Meta; identityIds:string[]; egoIds:string[]; newIdentityIds:string[]; newEgoIds:string[]; removed:Record<string,string[]>; rawObjects:Row[]; rawFiles:Row[] }
@@ -55,7 +55,8 @@ export async function buildCandidate(db:PrismaClient,root:string,work:string,man
  // Missing top-level assets rows are reported, not deleted or reconstructed from stale secondary rows.
  for(const id of mj.keys())if(!assets.has(id))mj.delete(id);
  for(const id of egoMj.keys())if(!egoAssets.has(id))egoMj.delete(id);
- const associationSource=source('identities','limbus-data-mj','associations.json');
+ // mj 소속 어휘 + 게임이 소속으로 부르는 UnitKeyword(르누아르·르루주·시지프·쐐기 사무소). adapter.ts 머리말
+ const associationSource=withUnitKeywordAssociations(source('identities','limbus-data-mj','associations.json'),{en:group('identities','loc-en','UnitKeyword'),ko:group('identities','loc-ko','UnitKeyword')});
  supplement(mj,mjDetail,mjSkills,mjPassives,assets,details,{associations:associationSource,unitKeywords:group('identities','loc-en','UnitKeyword')});
  supplementEgos(egoMj,egoDetail,egoAssets,egoDetails,group('egos','loc-en','Passive_Ego'));
  const meta=new Meta();const skills=buildSkills({mjSkills,details,mjIdentityDetail:mjDetail,locKo:group('identities','loc-ko','Skills'),locEn:group('identities','loc-en','Skills'),locJa:group('identities','loc-ja','Skills')},meta);
@@ -95,12 +96,10 @@ export async function buildCandidate(db:PrismaClient,root:string,work:string,man
   for(const row of tagTexts)meta.source('term',row.termId,'name','loc-only',[`loc-${row.locale}/SkillTag.json`]);
  }
  const terms=[...await db.termText.findMany(),...tagTexts];
- const dictionaries=new Map<string,Map<string,string>>();
- for(const term of terms){
-  let dict=dictionaries.get(term.locale);
-  if(!dict){dict=new Map();dictionaries.set(term.locale,dict);}
-  dict.set(term.termId,term.name);
- }
+ // 전체 적재기와 같은 사전 — term 이 먼저, term 에 없는 키는 같은 로케일 상태 표시명으로 채운다.
+ // 이번 후보가 새로 넣는 상태 이름이 DB 의 옛 이름보다 앞선다
+ const candidateStatusText=(tables['statusText']??[]) as unknown as Array<{statusId:string;locale:string;name:string}>;
+ const dictionaries=displayDictionaries(terms,[...candidateStatusText,...await db.statusText.findMany({select:{statusId:true,locale:true,name:true}})]);
  for(const table of ['skillStageText','passiveText','egoSkillStageText','egoPassiveText','statusText']){
   tables[table]=(tables[table]??[]).map(row=>{
    const dict=dictionaries.get(String(row['locale']));

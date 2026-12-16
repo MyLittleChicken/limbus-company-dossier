@@ -237,8 +237,20 @@ test('check_gifts: 판정 행이 없는 기프트는 possible + no-judgement-dat
 	assert.equal(b.gifts[0].grade, null);
 });
 
-test('하향: 10110 단독의 9041 SINKING(스킬) 미충족은 off 가 아니라 possible + skill-supply-incomplete', { skip }, async () => {
+/**
+ * 10110 은 예전엔 이 하향의 표본이었다 — 침잠을 「나비」(SinkingWhite)로만 줘서 코인 토큰이 못 봤다.
+ * 이제 스킬 층이 특수 키워드를 부모로 센다(「나비」 설명문이 「특수 침잠」이라 말한다) → 확정 충족.
+ * 인격 취급은 침잠인데 기본 스킬이 침잠을 안 주는 인격은 10312 하나만 남았다.
+ */
+test('스킬 층: 10110 단독의 9041 SINKING(스킬)은 「나비」(특수 침잠)로 충족 — 하향 없이 on', { skip }, async () => {
 	const b = await call('check_gifts', { identityIds: [10110], giftIds: [9041], detail: 'full' });
+	assert.notEqual(b.gifts[0].state, 'off');
+	assert.equal(b.gifts[0].abilities[0].state, 'on');
+	assert.equal(b.gifts[0].abilities[0].reason, undefined);
+});
+
+test('하향: 10312 단독의 9041 SINKING(스킬) 미충족은 off 가 아니라 possible + skill-supply-incomplete', { skip }, async () => {
+	const b = await call('check_gifts', { identityIds: [10312], giftIds: [9041], detail: 'full' });
 	const g = b.gifts[0];
 	assert.notEqual(g.state, 'off');
 	assert.equal(g.abilities[0].state, 'possible');
@@ -259,10 +271,16 @@ test('하향: 10110 + E.G.O 20109 의 9112 VIBRATION 미충족은 possible + ego
 	assert.equal(vib.gated.skill.field, 1, 'gated.skill 에 E.G.O 몫');
 });
 
-test('하향 상한: 편성 #24 의 9165(진동 have 2 · need 5) · 9802 는 off 그대로, #24 전체 하향 0건', { skip }, async () => {
+/**
+ * 9165 는 예전엔 진동 have 2 · need 5 로 off 였다. 편성 #24 의 11116 · 11017 · 10316 이 실시간 갱신으로
+ * 들어온 인격이라 coin_token 이 0행이었기 때문이다. 파생 표를 다시 만들자 진동을 주는 기본 스킬
+ * 보유자가 5명(10216 · 10316 · 11017 · 11116 · 11216)이 되어 on 이다.
+ */
+test('하향 상한: 편성 #24 의 9165(진동 5명)는 on · 9802 는 off 그대로, #24 전체 하향 0건', { skip }, async () => {
 	const b = await call('check_gifts', { deckCode: CODE_24, giftIds: [9165, 9802], detail: 'full' });
+	const want: Record<number, string> = { 9165: 'on', 9802: 'off' };
 	for (const g of b.gifts) {
-		assert.equal(g.state, 'off', `${g.id}`);
+		assert.equal(g.state, want[g.id], `${g.id}`);
 		assert.ok(g.abilities.every((a: Body) => a.reason === undefined), `${g.id} 하향 없음`);
 	}
 	const ids = (await canonical.gift.findMany({ where: { domain: 'mirror_dungeon' }, select: { id: true }, orderBy: { id: 'asc' } })).map((g) => Number(g.id));
@@ -283,12 +301,17 @@ test('axis_restrict 는 허용 목록: 탐침 덱의 9090 · 9161 · 9162(LACERA
 	}
 });
 
-test('과대 공급: 10109 단독 + 9112(VIBRATION 스킬) → possible + skill-supply-overcount (10109 는 LACERATION 으로만)', { skip }, async () => {
+/**
+ * 예전엔 엔진 스킬 공급이 축 제한을 안 걸어 10109 를 진동에도 셌고, MCP 가 on 을 possible +
+ * skill-supply-overcount 로 낮췄다. 이제 스킬 층이 제한(skill · both)을 직접 건다 → 엔진부터 off.
+ * 하향 함수(supplyDoubt)의 과대 갈래는 fire.test.ts 의 단위 시험이 지킨다.
+ */
+test('축 제한: 10109 단독 + 9112(VIBRATION 스킬) → off (10109 는 LACERATION 으로만 — 스킬 층이 직접 건다)', { skip }, async () => {
 	const b = await call('check_gifts', { identityIds: [10109], giftIds: [9112], detail: 'full' });
 	const g = b.gifts[0];
-	assert.equal(g.state, 'possible');
-	assert.equal(g.reason, 'skill-supply-overcount');
-	assert.ok(g.abilities[0].reasons.some((x: Body) => x.refId === 'VIBRATION' && x.verdict === 'satisfied'));
+	assert.equal(g.state, 'off');
+	assert.equal(g.reason, undefined);
+	assert.ok(g.abilities[0].reasons.some((x: Body) => x.refId === 'VIBRATION' && x.verdict === 'unsatisfied'));
 });
 
 test('check_gifts brief: 50개 < 20KB, on 능력은 근거 생략 · 나머지는 충족 안 된 근거만', { skip }, async () => {

@@ -83,7 +83,13 @@ export function knownIdsOf(live: {
 	};
 }
 
-export async function readAuthored(prisma: PrismaClient): Promise<Authored> {
+/**
+ * 저작 사실을 읽는다. 트랜잭션 안에서도 부를 수 있게 필요한 위임자만 받는다 —
+ * 실시간 갱신기가 파생 표를 같은 트랜잭션에서 다시 만들 때 쓴다(derived.ts).
+ */
+export async function readAuthored(
+	prisma: Pick<PrismaClient, 'refException' | 'egoGrantedAxis' | 'axisGrant' | 'giftAbilityAuthored'>,
+): Promise<Authored> {
 	const [refException, egoGranted, axisGrant, giftAbility] = await Promise.all([
 		prisma.refException.findMany({
 			select: { kind: true, key: true, refKind: true, refId: true },

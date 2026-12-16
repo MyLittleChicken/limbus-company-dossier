@@ -24,10 +24,10 @@ import { buildAxisGrant } from './canonical/axis-grant.js';
 import { buildIdentityAxis } from './canonical/identity-axis.js';
 import { buildGiftTriggerParam } from './canonical/gift-trigger-param.js';
 import { buildGiftAbility } from './canonical/gift-ability.js';
-import { parseCoinTokens } from './canonical/tokens.js';
+import { buildCoinTokens } from './canonical/tokens.js';
 import { buildMirror } from './canonical/mirror.js';
 import { buildMirrorDungeon } from './canonical/mirror-dungeon.js';
-import { substituteTokens } from './canonical/markup.js';
+import { substituteTokens, displayDictionaries } from './canonical/markup.js';
 import { buildEncounters } from './canonical/encounters.js';
 import { applyTextOverrides, applyColumnOverrides, type OverrideRow } from './canonical/override.js';
 import { readAuthored, unknownRefs, authoredDigest, knownIdsOf, type KnownIds } from './authored.js';
@@ -475,32 +475,20 @@ async function main(): Promise<void> {
 
 		// ── 코인 토큰 분해 — 스펙 6절 「그래프 파생을 위한 조건」 ────────
 		// 원문은 skill_coin.effects 에 그대로 남는다. 이것은 분해 결과다.
-		const coinToken: Array<{
-			skillId: string; uptie: number; coinIdx: number; ordinal: number;
-			token: string; kind: string; amount: number | null; statusId: string | null;
-		}> = [];
-		// **영문 코인만 분해한다.** skill_coin 이 로케일 축을 얻어 같은 코인이 3행이
-		// 됐지만 coin_token 의 키에는 로케일이 없다. 토큰은 어느 로케일이든 같은
-		// 영문 대괄호이므로 en 한 벌만 읽으면 된다.
-		for (const coin of skills.skillCoin.filter((c) => c.locale === 'en')) {
-			let ordinal = 0;
-			for (const effect of coin.effects) {
-				for (const parsed of parseCoinTokens(effect)) {
-					const isStatus = knownStatuses.has(parsed.token);
-					coinToken.push({
-						skillId: coin.skillId,
-						uptie: coin.uptie,
-						coinIdx: coin.index,
-						ordinal,
-						token: parsed.token,
-						kind: isStatus ? 'status' : 'timing',
-						amount: parsed.amount,
-						statusId: isStatus ? parsed.token : null,
-					});
-					ordinal += 1;
-				}
-			}
-		}
+		// **실시간 갱신기와 같은 함수다**(derived.ts) — 어느 길로 들어와도 같은 행이 나온다.
+		// 영문 코인만 분해하고, 대괄호 토큰과 맨 낱말(「Inflict 2 Bleed」)을 둘 다 읽으며,
+		// 부여·획득(status)과 조건·소모 언급(mention)을 가른다(tokens.ts 머리말).
+		const coinToken = buildCoinTokens({
+			coins: skills.skillCoin,
+			// 스킬 본문(코인 밖 효과)도 읽는다. 아직 표제어 치환 전이라 desc 가 원문이다
+			bodies: skills.skillStageText.map((t) => ({
+				skillId: t.skillId, uptie: t.uptie, locale: t.locale, text: t.descRaw ?? t.desc,
+			})),
+			knownStatuses,
+			statusNamesEn: statuses.statusText
+				.filter((s) => s.locale === 'en')
+				.map((s) => ({ statusId: s.statusId, name: s.name })),
+		});
 
 		// ── 표제어 치환 — 표시용 desc 를 완성한다 ──────────────────
 		// descOf 가 마크업만 지우고 [Combustion] 같은 표기는 남겨 뒀다. desc 는
@@ -509,11 +497,12 @@ async function main(): Promise<void> {
 		//
 		// **후처리로 하는 이유**는 사전(term)이 statuses 빌더의 산물이라 다른
 		// 빌더들이 만들어질 때는 아직 없기 때문이다. 수동 보정과 같은 자리다.
-		const termDict: Record<string, Map<string, string>> = { ko: new Map(), en: new Map(), ja: new Map() };
-		for (const tt of statuses.termText) {
-			termDict[tt.locale]?.set(tt.termId, tt.name);
-		}
-		// 일본어 사전은 원본에 없다 — 현행도 ko·en 만 만든다. 그 로케일은 표기가 남는다
+		// **상태 표시명도 사전에 넣는다(2026-12-16).** 전에는 term 만 넣어 term 이 아닌
+		// 상태(`[ChargeRougeAlly]` 맥동 · `[RealisationAlly]` …)가 ko 스킬 설명 278행 ·
+		// 패시브 37행에 날것으로 남았다. term 이 먼저다(기존 치환 결과를 안 바꾼다) —
+		// 상태 이름은 term 에 없는 키만 채운다. 같은 로케일 이름만 쓴다 — 다른 로케일
+		// 이름을 빌리거나 지어내지 않는다. 사전에 없는 표기(발동 시점 등)는 그대로 남는다
+		const termDict = displayDictionaries(statuses.termText, statuses.statusText);
 		const tokenMisses = new Map<string, number>();
 		const substituteAll = <T extends { locale: string; desc: string | null }>(
 			rows: T[],
@@ -521,11 +510,16 @@ async function main(): Promise<void> {
 		): T[] =>
 			rows.map((r) => {
 				if (r.desc === null) return r;
-				const dict = termDict[r.locale];
+				const dict = termDict.get(r.locale);
 				if (dict === undefined || dict.size === 0) return r;
 				const { text, misses } = substituteTokens(r.desc, dict);
 				for (const m of misses) tokenMisses.set(m, (tokenMisses.get(m) ?? 0) + 1);
-				return text === r.desc ? r : { ...r, desc: text };
+				if (text === r.desc) return r;
+				// 원문을 잃지 않는다 — 마크업이 없어 desc_raw 가 비어 있던 행은 지금 desc 가
+				// 원문이다. 갱신기(descOf 에 사전을 넘기는 길)와 같은 결과가 된다
+				return 'descRaw' in r
+					? { ...r, desc: text, descRaw: (r as { descRaw: string | null }).descRaw ?? r.desc }
+					: { ...r, desc: text };
 			});
 
 		gifts.giftStageText = substituteAll(gifts.giftStageText, 'gift_stage_text');
