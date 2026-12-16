@@ -106,7 +106,12 @@ export interface SourceLine {
 	text: string;
 }
 
-/** 원문 줄 중 키워드 낱말이 든 것만 — 같은 글은 한 번만 */
+/** 실제로 거는 문장(「부여 · 얻음 · 증가」)인가 — 「대상에게 파열이 있으면」 같은 조건 문장과 가른다 */
+export function appliesLine(text: string, keyword: Keyword): boolean {
+	return KEYWORD_WORDS[keyword].some((w) => new RegExp(`${w}[^.,/]*?(부여|얻|증가)`).test(text));
+}
+
+/** 원문 줄 중 키워드 낱말이 든 것만 — 같은 글은 한 번만. 거는 문장을 위로, 조건 문장을 아래로 */
 export function evidenceLines(lines: readonly SourceLine[], keyword: Keyword): SourceLine[] {
 	const words = KEYWORD_WORDS[keyword];
 	const seen = new Set<string>();
@@ -118,7 +123,15 @@ export function evidenceLines(lines: readonly SourceLine[], keyword: Keyword): S
 		seen.add(k);
 		out.push(l);
 	}
-	return out;
+	return out
+		.map((l, i) => ({ l, i, w: appliesLine(l.text, keyword) ? 0 : 1 }))
+		.sort((a, b) => a.w - b.w || a.i - b.i)
+		.map((x) => x.l);
+}
+
+/** 사람에게 물을 필요가 없는 쌍 — 게임의 인격 키워드 목록에도 있고, 실제로 거는 문장도 있다 */
+export function gateSettled(row: Pick<GateRow, 'gameList' | 'evidence' | 'keyword'>): boolean {
+	return row.gameList && row.evidence.some((e) => appliesLine(e.text, row.keyword));
 }
 
 // ── 화면 데이터 ─────────────────────────────────────────────
@@ -131,6 +144,10 @@ export interface GateRow {
 	/** 이 인격을 그 키워드 게이트로 쓴 덱 */
 	decks: string[];
 	evidence: SourceLine[];
+	/** 게임이 이 인격에 붙여 둔 키워드 목록(identity_keyword)에 있나 */
+	gameList: boolean;
+	/** 묻지 않아도 되는가(`gateSettled`) */
+	settled: boolean;
 }
 
 export interface EmptyPack {

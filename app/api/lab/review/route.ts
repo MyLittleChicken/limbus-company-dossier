@@ -8,6 +8,7 @@ import {
 	deckRows,
 	emptyPacks,
 	evidenceLines,
+	gateSettled,
 	gatePairs,
 	nameTables,
 	playRows,
@@ -19,6 +20,7 @@ import {
 	type ReviewData,
 } from '@/lib/run/review';
 import { loadSourceLines } from '@/lib/run/review-source';
+import { canonical } from '@/lib/db-canonical';
 import { loadWorld, type World } from '@/lib/run/world';
 
 /**
@@ -52,14 +54,24 @@ const notFoundResponse = () => Response.json({ error: 'Not found' }, { status: 4
 async function reviewData(root: string): Promise<ReviewData> {
 	const { world: w, decks } = await load();
 	const pairs = gatePairs(decks);
-	const sources = await loadSourceLines([...new Set(pairs.map((p) => p.identityId))]);
-	const gates = pairs.map((p) => ({
-		...p,
-		keywordKo: KEYWORD_KO[p.keyword],
-		evidence: evidenceLines(sources.get(p.identityId) ?? [], p.keyword),
-	}));
-	// 근거 줄이 없는 것부터 — 의심스러운 것이 위로
-	gates.sort((a, b) => Number(a.evidence.length > 0) - Number(b.evidence.length > 0));
+	const ids = [...new Set(pairs.map((p) => p.identityId))];
+	const sources = await loadSourceLines(ids);
+	const listed = new Set(
+		(await canonical.identityKeyword.findMany({ where: { identityId: { in: ids } }, select: { identityId: true, keywordId: true } })).map(
+			(r) => `${r.identityId}|${r.keywordId.toUpperCase()}`,
+		),
+	);
+	const gates = pairs.map((p) => {
+		const row = {
+			...p,
+			keywordKo: KEYWORD_KO[p.keyword],
+			evidence: evidenceLines(sources.get(p.identityId) ?? [], p.keyword),
+			gameList: listed.has(`${p.identityId}|${p.keyword}`),
+		};
+		return { ...row, settled: gateSettled(row) };
+	});
+	// 물어야 할 것(근거가 모자란 것)부터
+	gates.sort((a, b) => Number(a.settled) - Number(b.settled));
 	return {
 		rules: RULE_ITEMS,
 		decisions: DECISION_ITEMS,

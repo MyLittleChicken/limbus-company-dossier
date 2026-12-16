@@ -9,6 +9,7 @@ import {
 	emptyPacks,
 	evidenceLines,
 	gatePairs,
+	gateSettled,
 	playRows,
 	readAnswers,
 	readSimRun,
@@ -116,4 +117,16 @@ describe('review', () => {
 it('resolveTokens — 상태 토큰은 한국어 이름으로, 모르는 토큰은 그대로', () => {
 	const names = new Map([['Burst', '파열'], ['Laceration', '출혈']]);
 	assert.equal(resolveTokens('[OnSucceedAttack] [Burst] 1 부여 // [Laceration] 2 부여', names), '[OnSucceedAttack] 파열 1 부여 // 출혈 2 부여');
+});
+
+it('evidenceLines · gateSettled — 거는 문장을 위로, 목록과 거는 문장이 다 있어야 묻지 않는다', () => {
+	const lines = [
+		{ where: '스킬 3', text: '대상의 파열 횟수 3당 피해량 +10%' },
+		{ where: '스킬 1 · 코인 1', text: '[OnSucceedAttack] 파열 1 부여' },
+	];
+	const ev = evidenceLines(lines, 'BURST');
+	assert.equal(ev[0]!.where, '스킬 1 · 코인 1');
+	assert.equal(gateSettled({ gameList: true, evidence: ev, keyword: 'BURST' }), true);
+	assert.equal(gateSettled({ gameList: false, evidence: ev, keyword: 'BURST' }), false);
+	assert.equal(gateSettled({ gameList: true, evidence: ev.slice(1), keyword: 'BURST' }), false);
 });

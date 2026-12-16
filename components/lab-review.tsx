@@ -97,7 +97,7 @@ export function LabReview({ locale }: { locale: string }) {
 
 	const done = {
 		rules: data.rules.filter((r) => answers.rules[r.id]?.verdict).length,
-		gates: data.gates.filter((g) => answers.gates[`${g.identityId}|${g.keyword}`]?.verdict).length,
+		gates: data.gates.filter((g) => !g.settled && answers.gates[`${g.identityId}|${g.keyword}`]?.verdict).length,
 		packs: data.emptyPacks.filter((p) => answers.packs[p.id]?.verdict).length,
 		runs: Object.values(answers.runs).filter((r) => r.deck || r.path).length,
 		plays: data.plays.filter((p) => p.saved > 0).length,
@@ -105,7 +105,7 @@ export function LabReview({ locale }: { locale: string }) {
 	};
 	const tabs: Array<[Tab, string, string]> = [
 		['rules', '1 게임 규칙', `${done.rules}/${data.rules.length}`],
-		['gates', '2 키워드 인격', `${done.gates}/${data.gates.length}`],
+		['gates', '2 키워드 인격', `${done.gates}/${data.gates.filter((g) => !g.settled).length}`],
 		['packs', '3 기프트 정보 없는 팩', `${done.packs}/${data.emptyPacks.length}`],
 		['runs', '4 엔진 플레이 기록', `${done.runs}/${data.decks.length * data.seeds.length}`],
 		['plays', '5 내 플레이 현황', `${done.plays}/${data.plays.length}`],
@@ -163,61 +163,83 @@ function RulesTab({ data, answers, update }: TabProps) {
 }
 
 function GatesTab({ data, answers, update }: TabProps) {
-	const [onlyEmpty, setOnlyEmpty] = useState(false);
-	const rows = onlyEmpty ? data.gates.filter((g) => g.evidence.length === 0) : data.gates;
-	const empty = data.gates.filter((g) => g.evidence.length === 0).length;
+	const asked = data.gates.filter((g) => !g.settled);
+	const settled = data.gates.filter((g) => g.settled);
 	return (
 		<Panel
 			title="키워드 인격 — 이 인격이 정말 이 키워드를 쓰나요?"
-			hint="엔진은 덱을 짤 때 데이터를 보고 「이 인격은 진동(또는 화상 · 출혈 …)을 쓰는 인격」이라고 판단해 그 키워드 덱에 넣었습니다. 그 판단이 맞는지 봐 주세요"
+			hint="엔진은 덱을 짤 때 「이 인격은 진동(또는 화상 · 출혈 …)을 쓰는 인격」이라고 보고 그 키워드 덱에 넣습니다"
 		>
 			<p className="card-meta">
-				예: 진동 덱에 넣은 인격이 실제로는 진동을 쓰지 않는다면, 진동 덱 구성이 틀린 것입니다. 판단을 돕도록 그 인격의 스킬 ·
-				패시브 설명 중 그 키워드가 나오는 문장을 붙였습니다.
+				게임의 인격 키워드 목록에 있고, 스킬 · 패시브에 그 키워드를 실제로 거는 문장(「부여 · 얻음 · 증가」)도 있으면 묻지 않고
+				맞다고 봅니다. 둘 중 하나라도 없는 것만 아래에 묻습니다.
 			</p>
-			<p className="card-meta">
-				인격 {data.gates.length}명(키워드별) · 설명에 그 키워드가 한 번도 안 나오는 인격 {empty}명(맨 위){' '}
-				<button type="button" className="chip" aria-pressed={onlyEmpty} onClick={() => setOnlyEmpty((v) => !v)}>
-					키워드가 안 나오는 인격만 보기
-				</button>
-			</p>
-			<ol className={css.list}>
-				{rows.map((g) => {
-					const id = `${g.identityId}|${g.keyword}`;
-					const a = answers.gates[id] ?? {};
-					const set = (patch: Partial<typeof a>) => update((x) => ({ ...x, gates: { ...x.gates, [id]: { ...a, ...patch } } }));
-					return (
-						<li key={id} className={css.item} data-v={a.verdict}>
+			{asked.length === 0 ? (
+				<p className="card-meta">
+					<strong>지금 확인할 것이 없습니다.</strong> 덱에 들어간 {data.gates.length}쌍 모두 게임 목록과 거는 문장이 함께 있습니다.
+				</p>
+			) : (
+				<ol className={css.list}>{asked.map((g) => <GateItem key={`${g.identityId}|${g.keyword}`} g={g} answers={answers} update={update} />)}</ol>
+			)}
+			<details>
+				<summary className="card-meta">자동으로 맞다고 본 {settled.length}쌍 — 근거 문장 보기</summary>
+				<ol className={css.list}>
+					{settled.map((g) => (
+						<li key={`${g.identityId}|${g.keyword}`} className={css.item}>
 							<h4>
 								{g.name} <span className="tag">{g.keywordKo}</span>
 							</h4>
-							<p className="card-meta">이 인격을 넣은 덱: {g.decks.join(' · ')}</p>
-							{g.evidence.length ? (
-								<ul className={css.evidence}>
-									{g.evidence.map((e, i) => (
-										<li key={i}>
-											<span className="card-meta">{e.where}</span> {e.text}
-										</li>
-									))}
-								</ul>
-							) : (
-								<p className={css.warn}>스킬 · 패시브 설명에 「{g.keywordKo}」가 한 번도 나오지 않습니다. 데이터에만 {g.keywordKo} 인격으로 적혀 있습니다</p>
-							)}
-							<Choice
-								value={a.verdict}
-								options={[
-									{ v: 'ok', label: `맞다 — ${g.keywordKo}를 쓴다` },
-									{ v: 'wrong', label: `아니다 — ${g.keywordKo}를 안 쓴다` },
-									{ v: 'unsure', label: '모르겠다' },
-								]}
-								onChange={(v) => set({ verdict: v })}
-							/>
-							{a.verdict ? <Memo value={a.memo} onChange={(v) => set({ memo: v })} placeholder="메모(선택)" rows={1} /> : null}
+							<Evidence g={g} max={2} />
 						</li>
-					);
-				})}
-			</ol>
+					))}
+				</ol>
+			</details>
 		</Panel>
+	);
+}
+
+function Evidence({ g, max }: { g: ReviewData['gates'][number]; max?: number }) {
+	const lines = max ? g.evidence.slice(0, max) : g.evidence;
+	if (lines.length === 0) {
+		return <p className={css.warn}>스킬 · 패시브 설명에 「{g.keywordKo}」가 한 번도 나오지 않습니다</p>;
+	}
+	return (
+		<ul className={css.evidence}>
+			{lines.map((e, i) => (
+				<li key={i}>
+					<span className="card-meta">{e.where}</span> {e.text}
+				</li>
+			))}
+		</ul>
+	);
+}
+
+function GateItem({ g, answers, update }: { g: ReviewData['gates'][number] } & Omit<TabProps, 'data'>) {
+	const id = `${g.identityId}|${g.keyword}`;
+	const a = answers.gates[id] ?? {};
+	const set = (patch: Partial<typeof a>) => update((x) => ({ ...x, gates: { ...x.gates, [id]: { ...a, ...patch } } }));
+	const why = !g.gameList
+		? `게임의 인격 키워드 목록에는 ${g.keywordKo}가 없습니다`
+		: `게임 목록에는 ${g.keywordKo}가 있지만, ${g.keywordKo}를 거는 문장(부여 · 얻음 · 증가)을 못 찾았습니다`;
+	return (
+		<li className={css.item} data-v={a.verdict}>
+			<h4>
+				{g.name} <span className="tag">{g.keywordKo}</span>
+			</h4>
+			<p className={css.warn}>묻는 이유: {why}</p>
+			<p className="card-meta">이 인격을 넣은 덱: {g.decks.join(' · ')}</p>
+			<Evidence g={g} />
+			<Choice
+				value={a.verdict}
+				options={[
+					{ v: 'ok', label: `맞다 — ${g.keywordKo}를 쓴다` },
+					{ v: 'wrong', label: `아니다 — ${g.keywordKo}를 안 쓴다` },
+					{ v: 'unsure', label: '모르겠다' },
+				]}
+				onChange={(v) => set({ verdict: v })}
+			/>
+			{a.verdict ? <Memo value={a.memo} onChange={(v) => set({ memo: v })} placeholder="메모(선택)" rows={1} /> : null}
+		</li>
 	);
 }
 
