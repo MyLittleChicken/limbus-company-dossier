@@ -39,7 +39,7 @@ export interface PlayContext {
 	engineHash?: string | undefined;
 }
 
-const ROLE_KO = { gate: '게이트', free: '자유', backup: '대기' } as const;
+const ROLE_KO = { gate: '키워드 담당', free: '자유', backup: '대기' } as const;
 
 const choice = z.object({
 	pack: z.string().min(1).nullable(),

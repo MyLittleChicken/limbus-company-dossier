@@ -160,7 +160,7 @@ export function buildDeck(world: World, keywordsIn: Keyword[]): DeckResult {
 		const g = grantsOf(i);
 		const head =
 			role === 'gate'
-				? `${g.map((k) => KEYWORD_KO[k]).join('/')} 부여 · 체급 ${i.strength} · 게이트 자리`
+				? `${g.map((k) => KEYWORD_KO[k]).join('/')} 부여 · 체급 ${i.strength} · 키워드 담당`
 				: role === 'free'
 					? `자유 슬롯 · 체급 ${i.strength}(범용)`
 					: g.length > 0

@@ -10,7 +10,7 @@ import { KEYWORD_KO, RULES, RULES_NOTE, configLabel } from './rules';
 import type { FloorStep, RunRecord } from './run';
 import type { World } from './world';
 
-const ROLE_KO: Record<Deck['slots'][number]['role'], string> = { gate: '게이트', free: '자유', backup: '대기' };
+const ROLE_KO: Record<Deck['slots'][number]['role'], string> = { gate: '키워드 담당', free: '자유', backup: '대기' };
 
 /** 표 칸 — 세로줄과 줄바꿈을 막는다 */
 function cell(s: string): string {
@@ -91,7 +91,7 @@ export function runToMarkdown(world: World, deck: Deck, run: RunRecord): string 
 	out.push('');
 	const last = run.steps.at(-1)?.floor ?? 0;
 	out.push(
-		`게이트: ${deck.keywords.map((k) => `${KEYWORD_KO[k]} ${deck.gate[k] ?? 0}/${RULES.fieldSize}`).join(' · ')} · 0–${last}층(0층은 시작 기프트)`,
+		`키워드 인격(출격 7명 중): ${deck.keywords.map((k) => `${KEYWORD_KO[k]} ${deck.gate[k] ?? 0}/${RULES.fieldSize}`).join(' · ')} · 0–${last}층(0층은 시작 기프트)`,
 	);
 	out.push('');
 	out.push(`> ${RULES_NOTE}`);
@@ -165,7 +165,7 @@ export function indexMarkdown(world: World, results: DeckResult[], runs: RunReco
 	out.push('');
 	out.push('## 덱');
 	out.push('');
-	out.push(row(['덱', '게이트', ...cols.map((s) => `시드 ${s}`)]));
+	out.push(row(['덱', '키워드 인격(출격 7명 중)', ...cols.map((s) => `시드 ${s}`)]));
 	out.push(row(['---', '---', ...cols.map(() => '---')]));
 	for (const d of results) {
 		if ('infeasible' in d) {

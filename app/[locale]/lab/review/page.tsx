@@ -19,10 +19,10 @@ export default async function LabReviewPage({ params }: { params: Promise<{ loca
 	if (!isLocale(locale)) notFound();
 	return (
 		<>
-			<SecLabel title="확인" sub="엔진이 기대는 가정 · A 기록을 판정한다" hint="실험실 · 개발 전용" />
+			<SecLabel title="확인" sub="엔진이 맞게 보고 있는지 직접 확인하는 화면" hint="실험실 · 개발 전용" />
 			<p className="lede">
-				위에서부터 차례로 판정한다. 고르거나 적으면 바로 <code>var/review/answers.json</code> 에 저장된다. 다 하지 않아도
-				된다 — 저장된 만큼 엔진에 반영한다. 직접 플레이는 <a href={`/${locale}/lab/play`}>B 플레이</a>.
+				위 탭을 차례로 보며 맞다 · 틀리다를 골라 주세요. 고르거나 적으면 바로 저장되고(<code>var/review/answers.json</code>),
+				다 하지 않아도 됩니다 — 저장된 만큼 엔진에 반영합니다. 직접 플레이는 <a href={`/${locale}/lab/play`}>여기</a>.
 			</p>
 			<LabReview locale={locale} />
 		</>

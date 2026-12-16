@@ -61,7 +61,7 @@ test('덱: 고정 세계 — 체급 합 최대 · 동점 id 오름차순 · 노�
 	assert.deepEqual(r.squad.field, deployed.map((s) => s.identityId));
 	assert.equal(r.squad.roster.length, 12);
 	assert.ok(r.slots.slice(7).every((s) => s.role === 'backup'));
-	assert.ok(r.slots[0]!.note.includes('진동 부여') && r.slots[0]!.note.includes('게이트 자리'));
+	assert.ok(r.slots[0]!.note.includes('진동 부여') && r.slots[0]!.note.includes('키워드 담당'));
 	assert.ok(r.slots.find((s) => s.role === 'free')!.note.includes('자유 슬롯'));
 	assert.ok(r.slots.find((s) => s.identityId === 'B01')!.note.includes('체급 미측정(중앙값)'));
 	assert.equal(r.label, '「진동」');

@@ -48,14 +48,14 @@ function Memo({ value, onChange, placeholder, rows = 2 }: { value: string | unde
 }
 
 const VERDICT = [
-	{ v: 'ok', label: '맞음' },
-	{ v: 'wrong', label: '틀림' },
-	{ v: 'unsure', label: '모름' },
+	{ v: 'ok', label: '맞다' },
+	{ v: 'wrong', label: '틀리다' },
+	{ v: 'unsure', label: '모르겠다' },
 ] as const;
 const SENSE = [
-	{ v: 'ok', label: '납득' },
-	{ v: 'wrong', label: '이상함' },
-	{ v: 'unsure', label: '모르겠음' },
+	{ v: 'ok', label: '말이 된다' },
+	{ v: 'wrong', label: '이상하다' },
+	{ v: 'unsure', label: '모르겠다' },
 ] as const;
 
 export function LabReview({ locale }: { locale: string }) {
@@ -104,12 +104,12 @@ export function LabReview({ locale }: { locale: string }) {
 		decisions: data.decisions.filter((d) => answers.decisions[d.id]?.choice).length,
 	};
 	const tabs: Array<[Tab, string, string]> = [
-		['rules', '1 규칙 가정', `${done.rules}/${data.rules.length}`],
-		['gates', '2 게이트 인격', `${done.gates}/${data.gates.length}`],
-		['packs', '3 빈 팩', `${done.packs}/${data.emptyPacks.length}`],
-		['runs', '4 A 기록', `${done.runs}/${data.decks.length * data.seeds.length}`],
-		['plays', '5 B 현황', `${done.plays}/${data.plays.length}`],
-		['decisions', '6 결정', `${done.decisions}/${data.decisions.length}`],
+		['rules', '1 게임 규칙', `${done.rules}/${data.rules.length}`],
+		['gates', '2 키워드 인격', `${done.gates}/${data.gates.length}`],
+		['packs', '3 기프트 정보 없는 팩', `${done.packs}/${data.emptyPacks.length}`],
+		['runs', '4 엔진 플레이 기록', `${done.runs}/${data.decks.length * data.seeds.length}`],
+		['plays', '5 내 플레이 현황', `${done.plays}/${data.plays.length}`],
+		['decisions', '6 고칠지 정하기', `${done.decisions}/${data.decisions.length}`],
 	];
 
 	return (
@@ -122,7 +122,7 @@ export function LabReview({ locale }: { locale: string }) {
 				))}
 				<span className={css.spacer} />
 				<span className={save.kind === 'error' ? css.error : 'card-meta'} role="status">
-					{save.kind === 'saving' ? '저장 중…' : save.kind === 'saved' ? `저장됨 ${save.at}` : save.kind === 'error' ? `저장 실패 — ${save.message}` : '고치면 자동 저장'}
+					{save.kind === 'saving' ? '저장 중…' : save.kind === 'saved' ? `저장됨 ${save.at}` : save.kind === 'error' ? `저장 실패 — ${save.message}` : '고르면 바로 저장됩니다'}
 				</span>
 			</div>
 
@@ -140,7 +140,7 @@ type TabProps = { data: ReviewData; answers: Answers; update: (fn: (a: Answers) 
 
 function RulesTab({ data, answers, update }: TabProps) {
 	return (
-		<Panel title="게임 규칙 가정" hint="시뮬레이터가 게임을 이렇게 본다. 틀리면 실제 규칙을 적는다">
+		<Panel title="게임 규칙" hint="엔진은 게임이 이렇게 돌아간다고 보고 계산합니다. 틀리면 실제 규칙을 적어 주세요">
 			<ol className={css.list}>
 				{data.rules.map((r) => {
 					const a = answers.rules[r.id] ?? {};
@@ -149,15 +149,15 @@ function RulesTab({ data, answers, update }: TabProps) {
 						<li key={r.id} className={css.item} data-v={a.verdict}>
 							<h4>{r.title}</h4>
 							<p>{r.current}</p>
-							<p className="card-meta">틀리면: {r.impact}</p>
+							<p className="card-meta">이게 틀리면: {r.impact}</p>
 							<Choice value={a.verdict} options={VERDICT} onChange={(v) => set({ verdict: v })} />
-							{a.verdict && a.verdict !== 'ok' ? <Memo value={a.actual} onChange={(v) => set({ actual: v })} placeholder="실제 게임은 어떻게 되나" /> : null}
+							{a.verdict && a.verdict !== 'ok' ? <Memo value={a.actual} onChange={(v) => set({ actual: v })} placeholder="실제 게임에서는 어떻게 되나요" /> : null}
 						</li>
 					);
 				})}
 			</ol>
-			<h4>그 밖에 적을 것</h4>
-			<Memo value={answers.general} onChange={(v) => update((x) => ({ ...x, general: v }))} placeholder="규칙 · 엔진에 대해 하고 싶은 말" rows={4} />
+			<h4>그 밖에 하고 싶은 말</h4>
+			<Memo value={answers.general} onChange={(v) => update((x) => ({ ...x, general: v }))} placeholder="규칙이나 엔진에 대해 자유롭게" rows={4} />
 		</Panel>
 	);
 }
@@ -168,13 +168,17 @@ function GatesTab({ data, answers, update }: TabProps) {
 	const empty = data.gates.filter((g) => g.evidence.length === 0).length;
 	return (
 		<Panel
-			title="덱 게이트 인격"
-			hint="덱이 「이 키워드를 거는 인격」으로 센 것. 스킬 · 패시브 원문에 그 낱말이 든 줄을 붙였다. 정말 그 키워드를 거는지 판정한다"
+			title="키워드 인격 — 이 인격이 정말 이 키워드를 쓰나요?"
+			hint="엔진은 덱을 짤 때 데이터를 보고 「이 인격은 진동(또는 화상 · 출혈 …)을 쓰는 인격」이라고 판단해 그 키워드 덱에 넣었습니다. 그 판단이 맞는지 봐 주세요"
 		>
 			<p className="card-meta">
-				{data.gates.length}쌍 · 원문에 낱말이 없는 것 {empty}쌍(위로 올렸다){' '}
+				예: 진동 덱에 넣은 인격이 실제로는 진동을 쓰지 않는다면, 진동 덱 구성이 틀린 것입니다. 판단을 돕도록 그 인격의 스킬 ·
+				패시브 설명 중 그 키워드가 나오는 문장을 붙였습니다.
+			</p>
+			<p className="card-meta">
+				인격 {data.gates.length}명(키워드별) · 설명에 그 키워드가 한 번도 안 나오는 인격 {empty}명(맨 위){' '}
 				<button type="button" className="chip" aria-pressed={onlyEmpty} onClick={() => setOnlyEmpty((v) => !v)}>
-					낱말 없는 것만
+					키워드가 안 나오는 인격만 보기
 				</button>
 			</p>
 			<ol className={css.list}>
@@ -187,7 +191,7 @@ function GatesTab({ data, answers, update }: TabProps) {
 							<h4>
 								{g.name} <span className="tag">{g.keywordKo}</span>
 							</h4>
-							<p className="card-meta">쓰인 덱: {g.decks.join(' · ')}</p>
+							<p className="card-meta">이 인격을 넣은 덱: {g.decks.join(' · ')}</p>
 							{g.evidence.length ? (
 								<ul className={css.evidence}>
 									{g.evidence.map((e, i) => (
@@ -197,14 +201,14 @@ function GatesTab({ data, answers, update }: TabProps) {
 									))}
 								</ul>
 							) : (
-								<p className={css.warn}>스킬 · 패시브 원문에 「{g.keywordKo}」 낱말이 없다 — 데이터 축만 그렇게 말한다</p>
+								<p className={css.warn}>스킬 · 패시브 설명에 「{g.keywordKo}」가 한 번도 나오지 않습니다. 데이터에만 {g.keywordKo} 인격으로 적혀 있습니다</p>
 							)}
 							<Choice
 								value={a.verdict}
 								options={[
-									{ v: 'ok', label: `${g.keywordKo} 건다` },
-									{ v: 'wrong', label: '안 건다' },
-									{ v: 'unsure', label: '모름' },
+									{ v: 'ok', label: `맞다 — ${g.keywordKo}를 쓴다` },
+									{ v: 'wrong', label: `아니다 — ${g.keywordKo}를 안 쓴다` },
+									{ v: 'unsure', label: '모르겠다' },
 								]}
 								onChange={(v) => set({ verdict: v })}
 							/>
@@ -219,7 +223,7 @@ function GatesTab({ data, answers, update }: TabProps) {
 
 function PacksTab({ data, answers, update }: TabProps) {
 	return (
-		<Panel title="기프트 데이터가 없는 팩" hint="엔진은 이 팩의 점수를 「모름」으로 두고 고르지 않는다. 실제로 무엇이 나오는지 적는다">
+		<Panel title="기프트 정보가 없는 팩" hint="이 팩들은 데이터에 나오는 기프트가 하나도 없어서, 엔진이 점수를 못 매기고 고르지 않습니다. 실제 게임에서 기프트가 나오는지 알려 주세요">
 			<ol className={css.list}>
 				{data.emptyPacks.map((p) => {
 					const a = answers.packs[p.id] ?? {};
@@ -232,13 +236,13 @@ function PacksTab({ data, answers, update }: TabProps) {
 							<Choice
 								value={a.verdict}
 								options={[
-									{ v: 'hasGifts', label: '기프트 나옴' },
-									{ v: 'noGifts', label: '기프트 없음' },
-									{ v: 'unsure', label: '모름' },
+									{ v: 'hasGifts', label: '기프트가 나온다' },
+									{ v: 'noGifts', label: '기프트가 안 나온다' },
+									{ v: 'unsure', label: '모르겠다' },
 								]}
 								onChange={(v) => set({ verdict: v })}
 							/>
-							{a.verdict === 'hasGifts' ? <Memo value={a.memo} onChange={(v) => set({ memo: v })} placeholder="나오는 기프트 이름(아는 만큼)" /> : null}
+							{a.verdict === 'hasGifts' ? <Memo value={a.memo} onChange={(v) => set({ memo: v })} placeholder="나오는 기프트 이름을 아는 만큼" /> : null}
 						</li>
 					);
 				})}
@@ -294,25 +298,25 @@ function RunsTab({ data, answers, update }: TabProps) {
 					))}
 				</span>
 			</div>
-			{!data.simReady ? <p className={css.error}>A 기록이 없다 — 워크트리에서 `npm run sim:run` 을 먼저 돌린다</p> : null}
+			{!data.simReady ? <p className={css.error}>엔진 플레이 기록이 아직 없습니다 — 워크트리에서 `npm run sim:run` 을 먼저 실행해 주세요</p> : null}
 
 			<div className="grid2">
-				<Panel title={`${deck?.label ?? deckKey} · 시드 ${seed} 판정`} hint="편성과 15층 경로가 말이 되나">
+				<Panel title={`${deck?.label ?? deckKey} · 시드 ${seed}`} hint="엔진이 이 덱으로 1–15층을 혼자 플레이한 기록입니다. 시드가 같으면 나오는 팩 · 기프트가 같습니다">
 					<div className={css.verdictRow}>
-						<span>편성</span>
+						<span>덱 구성이 말이 되나요</span>
 						<Choice value={a.deck} options={SENSE} onChange={(v) => set({ deck: v })} />
 					</div>
 					<div className={css.verdictRow}>
-						<span>경로</span>
+						<span>팩 · 기프트 고른 것이 말이 되나요</span>
 						<Choice value={a.path} options={SENSE} onChange={(v) => set({ path: v })} />
 					</div>
-					<Memo value={a.memo} onChange={(v) => set({ memo: v })} placeholder="덱 · 경로 전체에 대한 메모" rows={3} />
+					<Memo value={a.memo} onChange={(v) => set({ memo: v })} placeholder="이 덱 · 이 기록 전체에 대한 메모" rows={3} />
 				</Panel>
-				<Panel title="편성" hint={deck ? Object.entries(deck.gate).map(([k, n]) => `${k} 출격 ${n}`).join(' · ') : ''}>
+				<Panel title="덱 구성" hint="1–7번 출격 · 8–12번 대기">
 					<ol className={css.slots}>
 						{deck?.slots.map((s) => (
 							<li key={s.order} data-backup={s.order > 7 ? '' : undefined}>
-								{s.order}. {s.name} <span className="card-meta">{s.role} · {s.grants.join('·') || '키워드 없음'} · 체급 {s.strength}</span>
+								{s.order}. {s.name} <span className="card-meta">{s.role} · {s.grants.join('·') || '키워드 없음'} · 강함 점수 {s.strength}</span>
 							</li>
 						))}
 					</ol>
@@ -349,12 +353,12 @@ function FloorView({ step, gift, memo, onMemo }: { step: FloorStep; gift: (id: s
 			{step.packRanking.length ? (
 				<details>
 					<summary>
-						팩 후보 {step.packRanking.length} — 고른 까닭: {chosenPack?.why[0] ?? '—'}
+						나온 팩 {step.packRanking.length}개 · 이 팩을 고른 이유: {chosenPack?.why[0] ?? '—'} (눌러서 펼치기)
 					</summary>
 					<ol className={css.ranks}>
 						{step.packRanking.map((p) => (
 							<li key={p.packId} data-chosen={p.packId === step.chosenPack ? '' : undefined}>
-								<b>{p.name}</b> <span className="card-meta">{p.noData ? '데이터 없음' : p.score.toFixed(2)}</span>
+								<b>{p.name}</b> <span className="card-meta">{p.noData ? '기프트 정보 없음' : `점수 ${p.score.toFixed(2)}`}</span>
 								<ul className={css.why}>
 									{p.why.map((w, i) => (
 										<li key={i}>{w}</li>
@@ -365,7 +369,7 @@ function FloorView({ step, gift, memo, onMemo }: { step: FloorStep; gift: (id: s
 					</ol>
 				</details>
 			) : null}
-			{step.granted?.length ? <p className={css.fused}>은총으로 받음: {step.granted.map(gift).join(', ')}</p> : null}
+			{step.granted?.length ? <p className={css.fused}>가호로 받은 기프트: {step.granted.map(gift).join(', ')}</p> : null}
 			<ol className={css.rounds}>
 				{step.gifts.map((r, i) => {
 					const pick = r.ranking.find((g) => g.giftId === r.chosen);
@@ -381,7 +385,7 @@ function FloorView({ step, gift, memo, onMemo }: { step: FloorStep; gift: (id: s
 							{r.note ? <span className="card-meta"> · {r.note}</span> : null}
 							{pick ? (
 								<details>
-									<summary>고른 까닭: {pick.why[0]}</summary>
+									<summary>고른 이유: {pick.why[0]} (눌러서 펼치기)</summary>
 									<ul className={css.why}>
 										{pick.why.slice(1).map((w, j) => (
 											<li key={j}>{w}</li>
@@ -394,7 +398,7 @@ function FloorView({ step, gift, memo, onMemo }: { step: FloorStep; gift: (id: s
 				})}
 			</ol>
 			{step.shop && !step.gifts.some((r) => r.kind === 'boss') ? <ShopLine shop={step.shop} gift={gift} /> : null}
-			<input className={`srch ${css.floorMemo}`} value={memo ?? ''} placeholder="이 층이 이상하면 적는다" onChange={(e) => onMemo(e.target.value)} />
+			<input className={`srch ${css.floorMemo}`} value={memo ?? ''} placeholder="이 층에서 이상한 선택이 있으면 적어 주세요" onChange={(e) => onMemo(e.target.value)} />
 		</li>
 	);
 }
@@ -405,7 +409,7 @@ function ShopLine({ shop, gift }: { shop: FloorStep['shop']; gift: (id: string |
 	if (!shop) return null;
 	return (
 		<p className={css.fused}>
-			상점: {shop.length === 0 ? '합성 없음' : shop.map((f) => `${gift(f.resultId)} ← ${f.consumed.map(gift).join(' + ')}`).join(' · ')}
+			상점: {shop.length === 0 ? '합성한 것 없음' : shop.map((f) => `${gift(f.resultId)} 합성(${f.consumed.map(gift).join(' + ')} 사용)`).join(' · ')}
 		</p>
 	);
 }
@@ -414,12 +418,12 @@ function PlaysTab({ data, locale }: { data: ReviewData; locale: string }) {
 	const pct = (n?: number, d?: number) => (d ? `${Math.round(((n ?? 0) / d) * 100)}%` : '—');
 	const saved = data.plays.filter((p) => p.saved > 0).length;
 	return (
-		<Panel title="B 플레이 현황" hint={`저장 ${saved}/${data.plays.length} — 칸은 마지막 저장의 팩 일치 · 기프트 일치`}>
+		<Panel title="내 플레이 현황" hint={`직접 플레이해 저장한 기록 ${saved}/${data.plays.length}개 — 칸의 %는 내가 고른 팩 · 기프트가 엔진 1위와 같았던 비율`}>
 			<p>
 				<a className="ui-button ui-primary" href={`/${locale}/lab/play`}>
-					B 플레이 열기
+					직접 플레이하러 가기
 				</a>{' '}
-				<span className="card-meta">다 하면 `npm run sim:compare` → var/compare.md</span>
+				<span className="card-meta">여러 판을 모아 보려면 `npm run sim:compare` → var/compare.md</span>
 			</p>
 			<div className={css.tableWrap}>
 				<table className={css.table}>
@@ -450,7 +454,7 @@ function PlaysTab({ data, locale }: { data: ReviewData; locale: string }) {
 
 function DecisionsTab({ data, answers, update }: TabProps) {
 	return (
-		<Panel title="남은 결정" hint="작은 결함 — 고칠지 둘지">
+		<Panel title="고칠지 정하기" hint="찾아 둔 작은 문제들입니다. 지금 고칠지 나중으로 미룰지 골라 주세요">
 			<ol className={css.list}>
 				{data.decisions.map((d) => {
 					const a = answers.decisions[d.id] ?? {};
@@ -462,8 +466,8 @@ function DecisionsTab({ data, answers, update }: TabProps) {
 							<Choice
 								value={a.choice}
 								options={[
-									{ v: 'fix', label: '고침' },
-									{ v: 'leave', label: '둠' },
+									{ v: 'fix', label: '고친다' },
+									{ v: 'leave', label: '나중에' },
 								]}
 								onChange={(v) => set({ choice: v })}
 							/>
