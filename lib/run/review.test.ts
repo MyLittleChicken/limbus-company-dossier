@@ -15,6 +15,7 @@ import {
 	writeAnswers,
 } from './review';
 import type { DeckResult } from './deck';
+import { resolveTokens } from './review-source';
 
 const slot = (identityId: string, role: 'gate' | 'free' | 'backup', grants: string[]) => ({
 	identityId,
@@ -110,4 +111,9 @@ describe('review', () => {
 			{ deckKey: 'BREATH', seed: 1, saved: 0 },
 		]);
 	});
+});
+
+it('resolveTokens — 상태 토큰은 한국어 이름으로, 모르는 토큰은 그대로', () => {
+	const names = new Map([['Burst', '파열'], ['Laceration', '출혈']]);
+	assert.equal(resolveTokens('[OnSucceedAttack] [Burst] 1 부여 // [Laceration] 2 부여', names), '[OnSucceedAttack] 파열 1 부여 // 출혈 2 부여');
 });
